@@ -1,7 +1,7 @@
 # Runtime dependencies. Only add a package when its feature is actually implemented.
-# Current code uses the Python standard library only.
+faster-whisper>=1.0   # speech recognition (STT)
+av>=11,<17            # audio decoder used by faster-whisper; PyAV 19 breaks it (see docs/DEVLOG.md)
 #
 # Planned (not installed yet):
-# faster-whisper   # speech recognition (STT)
 # PySide6          # overlay UI
 # (WASAPI capture, VAD, translation model: to be decided in docs/DECISIONS.md)

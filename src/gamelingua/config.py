@@ -21,6 +21,12 @@ class Config:
     # Language (MVP: English -> Korean only)
     source_language: str = "en"
     target_language: str = "ko"
+    # STT (faster-whisper). CPU + int8 is the safe default; change in the JSON config.
+    stt_model: str = "base.en"      # model name or local model folder
+    stt_device: str = "cpu"         # "cpu" or "cuda"
+    stt_compute_type: str = "int8"  # "int8", "int8_float16", "float16", ...
+    stt_beam_size: int = 1          # 1 = fastest (greedy search)
+    stt_model_dir: str = "models"   # where downloaded models are cached (git-ignored)
     # Shutdown / logging
     join_timeout_seconds: float = 2.0
     log_dir: str = "logs"
@@ -33,6 +39,11 @@ def validate_config(config: Config) -> None:
                  "max_subtitle_lines"):
         if getattr(config, name) < 1:
             raise ValueError(f"{name} must be >= 1")
+    for name in ("stt_model", "stt_device", "stt_compute_type"):
+        if not getattr(config, name).strip():
+            raise ValueError(f"{name} must not be empty")
+    if config.stt_beam_size < 1:
+        raise ValueError("stt_beam_size must be >= 1")
     for name in ("sample_rate", "chunk_ms", "max_speech_seconds",
                  "subtitle_seconds", "join_timeout_seconds"):
         if getattr(config, name) <= 0:
