@@ -64,7 +64,7 @@ flowchart LR
 | 오디오 캡처 | `audio/capture.py` | WASAPI loopback으로 시스템 출력 오디오를 읽어 청크 단위로 전달 | FR-01 |
 | 전처리 | `audio/preprocess.py` | 스테레오 → 모노, 리샘플링(→16kHz), float32 변환 | FR-02 |
 | 음성 구간 검출 | `audio/vad.py` | 청크가 음성인지 판정하고, 음성 시작~끝을 하나의 구간으로 묶음 | FR-03 |
-| 음성인식 | `stt/recognizer.py` | faster-whisper로 음성 구간 → 영어 텍스트 | FR-04, FR-05 |
+| 음성인식 | `stt/recognizer.py` | faster-whisper로 음성 구간 → 영어 텍스트 (`language="en"` 고정) | FR-04 |
 | 번역 | `translation/translator.py` | 로컬 모델로 영어 → 한국어 번역 | FR-06 |
 | 오버레이 | `overlay/window.py` | 투명·항상 위·클릭 통과 창에 자막 표시 | FR-07, FR-09 |
 | 자막 관리 | `overlay/subtitle_buffer.py` | 최대 2줄 유지, 5초 후 삭제 (UI와 분리된 순수 로직) | FR-08 |
@@ -169,7 +169,7 @@ gamelingua-ai/
 │       │   └── subtitle_buffer.py
 │       └── utils/
 │           ├── latency.py
-│           └── queue_utils.py  # put_drop_oldest 등
+│           └── queue_utils.py  # BoundedQueue (drop-oldest, 삭제 횟수 기록)
 ├── tests/
 │   ├── test_preprocess.py
 │   ├── test_vad.py
@@ -206,7 +206,22 @@ gamelingua-ai/
 1. **모든 큐에 `maxsize` 지정** — 무제한 큐(`Queue()`)는 사용하지 않는다.
 2. **드롭 정책 (drop-oldest)** — 큐가 가득 차면 가장 오래된 항목을 버리고 새 항목을 넣는다. 늦게 나온 자막은 의미가 없기 때문이다.
 3. **VAD 구간 최대 길이** — 음성이 10초 이상 이어지면 강제로 구간을 끊어 전달한다. (계속 말하거나 배경음이 음성으로 판정될 때 대비)
-4. **드롭 횟수 기록** — 버린 개수를 로그에 남겨 STT가 처리 속도를 따라가지 못하는지 확인한다.
+4. **드롭 횟수 기록** — 버린 개수를 로그에 남겨 STT가 처리 속도를 따라가지 못하는지 확인한다. (아래 5.4 참고)
+
+### 5.4 데이터 삭제 시 음성 손실 가능성과 기록 방안
+
+| 큐 | 삭제되면 | 손실 영향 |
+|---|---|---|
+| `audio_queue` | 약 30ms 오디오 조각이 사라짐 | 단어 일부가 끊겨 인식 오류 가능 (VAD가 처리를 못 따라갈 때만 발생) |
+| `speech_queue` | **한 문장 전체**가 사라짐 | 해당 발화의 자막이 표시되지 않음 (가장 영향이 큼) |
+| `text_queue` | 인식된 문장 하나가 번역되지 않음 | 해당 자막 누락 |
+
+**기록 방안** (`utils/queue_utils.py`의 `BoundedQueue`가 담당)
+- 큐마다 `dropped_count`(누적 삭제 횟수)를 가진다.
+- 삭제가 일어날 때마다 `logging.warning`으로 큐 이름과 누적 횟수를 남긴다. (매번 남기면 로그가 폭증하므로 첫 삭제와 이후 10회마다 기록)
+- 종료 시 큐별 총 삭제 횟수를 `logging.info`로 요약한다.
+- 삭제가 반복되면 STT 모델을 작게 하거나 `speech_queue` 크기를 늘리는 등 대응 기준으로 사용한다. (측정 후 결정)
+- 음성 손실을 완전히 막는 것은 목표가 아니다. 실시간 자막은 **지연된 자막보다 최신 자막이 우선**이라는 정책을 `docs/DECISIONS.md`에 기록한다.
 
 ```python
 def put_drop_oldest(q: queue.Queue, item) -> bool:
@@ -389,3 +404,4 @@ flowchart TD
 | 버전 | 날짜 | 내용 |
 |---|---|---|
 | v0.1 | 2026-12-02 | 초안 작성 |
+| v0.2 | 2026-12-02 | FR-05 MVP 제외 반영, 큐 삭제 시 음성 손실·삭제 횟수 기록 방안(5.4) 추가 |
