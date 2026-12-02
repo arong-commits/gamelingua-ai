@@ -88,7 +88,7 @@ PYTHONPATH=src python -m gamelingua.stt.cli sample.wav   # 실제 인식 (첫 �
 - `stt/recognizer.py`: `transcribe_audio()` 추가 (numpy 배열 입력, 기존 동작은 유지)
 - `audio/cli.py`: WAV 파일로 VAD/STT를 시험하는 CLI
 - `config.py`: `vad_*` 설정 추가 + 검증
-- 테스트: 신규 51개 (전처리 21, 발화 감지 12, 세그먼터 8, VAD+STT 통합 5, 설정 5 포함) + 실제 모델 6개
+- 테스트: 신규 51개 (전처리 20, 발화 감지 13, 세그먼터 8, VAD+STT 통합 5, 설정 5) + 실제 모델 6개
 
 ### 문제 해결 기록
 | 문제 | 원인 | 해결 |
