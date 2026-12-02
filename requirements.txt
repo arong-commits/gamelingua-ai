@@ -1,0 +1,7 @@
+# Runtime dependencies. Only add a package when its feature is actually implemented.
+# Current code uses the Python standard library only.
+#
+# Planned (not installed yet):
+# faster-whisper   # speech recognition (STT)
+# PySide6          # overlay UI
+# (WASAPI capture, VAD, translation model: to be decided in docs/DECISIONS.md)
