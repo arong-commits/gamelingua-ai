@@ -78,3 +78,55 @@ PYTHONPATH=src python -m gamelingua.stt.cli sample.wav   # 실제 인식 (첫 �
 1. `audio/preprocess.py` (16kHz 모노 변환) + 테스트
 2. `audio/vad.py` + 테스트
 3. WASAPI 캡처 (Windows 수동 검증)
+
+## 2026-12-02 - DAY 1: 오디오 전처리 및 VAD
+
+### 변경 내용
+- `audio/preprocess.py`: WAV 읽기, 모노·16kHz 변환, 프레임 분할, WAV 기반 스트림 시뮬레이션(`iter_wav_chunks`)
+- `audio/vad.py`: `SileroClassifier`(프레임별 음성 확률), `UtteranceDetector`(발화 시작·종료 상태 머신), `StreamingSegmenter`(청크 입력 → 발화 출력, BoundedQueue 연동), `VadStats`(처리 시간·누락 횟수)
+- `stt/stream.py`: VAD → speech_queue → STT 워커 연결 (`transcribe_stream`)
+- `stt/recognizer.py`: `transcribe_audio()` 추가 (numpy 배열 입력, 기존 동작은 유지)
+- `audio/cli.py`: WAV 파일로 VAD/STT를 시험하는 CLI
+- `config.py`: `vad_*` 설정 추가 + 검증
+- 테스트: 신규 51개 (전처리 21, 발화 감지 12, 세그먼터 8, VAD+STT 통합 5, 설정 5 포함) + 실제 모델 6개
+
+### 문제 해결 기록
+| 문제 | 원인 | 해결 |
+|---|---|---|
+| Silero VAD를 따로 설치해야 하나? | faster-whisper가 Silero VAD v6 ONNX 모델과 `get_vad_model()`(캐시됨)을 이미 포함 | 새 의존성·모델 다운로드 없이 재사용. 모델 중복 로딩 없음(테스트로 확인) |
+| 프레임 단위로 호출하면 정확도가 떨어질 수 있음 | faster-whisper의 VAD 호출은 호출 사이에 상태(LSTM)를 기억하지 않음 | 4프레임씩 묶어 호출하고, 직전 8프레임을 문맥으로 함께 넣고 새 프레임 결과만 사용 |
+| 강제 분할 후 남은 짧은 꼬리가 "짧은 잡음"으로 버려짐 (테스트 중 발견) | 최소 발화 길이 검사가 분할 조각에도 적용됨 | 강제 분할 이후 조각은 최소 길이 검사를 건너뜀. 무음만 남은 경우는 내보내지 않음 |
+| 빈 배열 연결 오류 (테스트 중 발견) | 분할 직후 끝난 경우 발화가 비어 있음 | 비어 있는 조각은 내보내지 않음 |
+| 파일을 빠르게 넣으면 STT가 느려 speech_queue에서 삭제 발생 | 파일 모드는 실시간보다 빠르게 공급됨 | CLI 기본(파일 모드)은 큐를 크게 하고, `--realtime`에서만 설정된 크기를 적용 |
+
+### 검증 상태
+| 항목 | 방식 | 상태 |
+|---|---|---|
+| 프레임 분할, 채널·샘플레이트 변환, WAV 읽기 오류 | 합성 신호 pytest | ✅ 통과 |
+| 무음 처리, 발화 시작·종료, 최대 길이, 짧은 잡음, 큐 연동·삭제 기록 | **Mock** (가짜 확률/에너지 기반 VAD) | ✅ 통과 |
+| VAD + STT 통합, STT 오류 후 계속 실행, 큐 삭제 시 정상 종료 | **Mock** (가짜 VAD + 가짜 Whisper 모델) | ✅ 통과 |
+| 기존 테스트 (설정, 큐, 종료, STT) | pytest | ✅ 회귀 없음 |
+| 전체 | `pytest -m "not slow"` | ✅ 85개 통과 |
+| 실제 Silero VAD (무음·저잡음 무시, 음성 구간 검출, 최대 길이, 모델 1회 로딩) | **실제 모델**, 공개 도메인 JFK 연설 샘플 | ✅ 통과 |
+| 실제 Silero VAD + 실제 Whisper(base.en) 통합 | **실제 모델**, 샘플 2개 + 무음 | ✅ 통과 (8개 발화 모두 올바른 문장으로 인식) |
+| 실제 VAD 처리 속도 | 25초 오디오 | 참고값: VAD 0.18초 (실시간 대비 0.007배, 1회 측정) |
+| Python 3.11 / Windows | - | ⚠️ 미검증 (이 환경은 Linux, Python 3.13) |
+| WASAPI 실시간 캡처, 청크 단위 리샘플링 | - | ⬜ 미구현 (다음 단계) |
+| 게임 음성·효과음 혼합 상황, 잡음 환경 정확도 | - | ⚠️ 미검증 (깨끗한 연설 1종만 사용, VAD 임계값 튜닝 전) |
+| 여러 샘플 기반 VAD 정확도, 종료 감지 지연의 실시간 측정 | - | ⬜ 미측정 |
+
+> 위 처리 시간은 단일 측정 참고값이며 SRS 성능 목표의 검증 결과가 아니다.
+
+### 실행 방법
+```
+python -m pytest -m "not slow"                                     # Mock 테스트
+PYTHONPATH=src python -m gamelingua.audio.cli sample.wav           # VAD만 (시간 구간 출력)
+PYTHONPATH=src python -m gamelingua.audio.cli sample.wav --transcribe   # VAD + STT
+# 실제 모델 테스트: GAMELINGUA_TEST_WAV=sample.wav python -m pytest -m slow
+```
+
+### 다음 단계
+1. WASAPI 캡처 (Windows 수동 검증), 청크 단위 리샘플링
+2. VAD 임계값·무음 시간 튜닝 (실제 게임 보이스챗 샘플 필요)
+3. 번역 모듈
+
