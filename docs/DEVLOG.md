@@ -37,3 +37,44 @@
 1. `audio/preprocess.py` + 테스트 (16kHz 모노 변환)
 2. `audio/vad.py` + 테스트
 3. WASAPI 캡처 (Windows에서 수동 검증)
+
+## 2026-12-02 - DAY 1: faster-whisper 영어 음성인식 MVP
+
+### 변경 내용
+- `stt/recognizer.py`: `Recognizer` (모델 지연 로드·재사용, 추론 시간 로그, 오류 3종 `AudioFileError`/`ModelLoadError`/`TranscriptionError`)
+- `stt/cli.py`: WAV 입력 테스트용 CLI
+- `config.py`: `stt_model`(base.en), `stt_device`(cpu), `stt_compute_type`(int8), `stt_beam_size`, `stt_model_dir` 추가 + 검증
+- `requirements.txt`: `faster-whisper`, `av<17` 추가
+- 테스트: `tests/test_stt.py`(Mock 18개), `tests/test_stt_real.py`(실제 모델, 환경변수 설정 시에만 실행)
+
+### 문제 해결 기록
+| 문제 | 원인 | 해결 |
+|---|---|---|
+| 모델 다운로드 403 | 클라우드 환경의 네트워크 허용 목록에 Hugging Face 호스트가 없었음 | 모델 다운로드에 필요한 호스트만 허용 목록에 추가 (huggingface.co 및 CDN 호스트 3개, 테스트 음성용 raw.githubusercontent.com) |
+| `cas-server.xethub.hf.co` 접속 실패 | Hugging Face의 xet 전송 방식이 허용되지 않은 호스트 사용 | 환경변수 `HF_HUB_DISABLE_XET=1`로 일반 다운로드 사용 (이 환경 한정) |
+| `open() got an unexpected keyword argument 'metadata_errors'` | 설치된 PyAV 19가 faster-whisper 1.2.1의 호출 방식과 호환되지 않음 | `av>=11,<17`로 제한 (16.1.0에서 정상 동작) |
+
+위 오류들은 `ModelLoadError`/`TranscriptionError`로 감싸져 CLI가 비정상 종료 없이 `error: ...` 메시지를 출력함을 실제로 확인함. (예외 처리 구조 검증)
+
+### 검증 상태
+| 항목 | 방식 | 상태 |
+|---|---|---|
+| 기존 테스트 16개 | pytest | ✅ 통과 |
+| STT 초기화·재사용·결과 처리·잘못된 파일·예외 처리·CLI (18개) | **Mock** 모델 | ✅ 통과 |
+| 실제 `base.en` 모델 추론 (CPU, int8) | **실제 모델**, 공개 도메인 JFK 연설 11초 (faster-whisper 저장소 테스트 파일, 저장소에 미포함) | ✅ 통과 — 인식 결과 "...ask not what your country can do for you...", 추론 0.61초(11초 음성, 4코어 CPU, 1회 측정) |
+| 실제 모델 정확도(WER) | - | ⬜ 미측정 (샘플 1개뿐, NFR-03 검증 아님) |
+| Windows / Python 3.11 / GPU(CUDA) | - | ⚠️ 미검증 (이 환경은 Linux, Python 3.13) |
+
+> 위 추론 시간은 단일 샘플의 참고값이며 SRS 성능 목표(지연 1초 이내)의 검증 결과가 아니다. 목표 지연은 VAD·번역·UI 포함 전체 파이프라인으로 측정해야 한다.
+
+### 실행 방법
+```
+pip install -r requirements.txt -r requirements-dev.txt
+python -m pytest -m "not slow"                       # Mock 테스트
+PYTHONPATH=src python -m gamelingua.stt.cli sample.wav   # 실제 인식 (첫 실행 시 모델 다운로드)
+```
+
+### 다음 단계
+1. `audio/preprocess.py` (16kHz 모노 변환) + 테스트
+2. `audio/vad.py` + 테스트
+3. WASAPI 캡처 (Windows 수동 검증)
