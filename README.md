@@ -90,7 +90,7 @@ This project is currently under development.
 ## 10. 실행 방법 (번역 엔진)
 
 Windows PowerShell, Python 3.11 기준입니다. 아래는 영어 문장을 입력하면 한국어로 번역하는 CLI입니다.
-음성(WAV) 입력은 섹션 12, 시스템 오디오 캡처는 섹션 13을 참고하세요. 캡처와 번역의 연결, 오버레이는 아직 구현되지 않았습니다.
+음성(WAV) 입력은 섹션 12, 시스템 오디오 캡처는 섹션 13, 실시간 번역은 섹션 14를 참고하세요. 오버레이는 아직 구현되지 않았습니다.
 
 ```powershell
 # 가상환경 생성 및 패키지 설치 (최초 1회)
@@ -139,7 +139,7 @@ $env:PYTHONPATH="src"
 ## 13. 실행 방법 (시스템 오디오 캡처, Windows 전용)
 
 WASAPI loopback(스피커로 나가는 소리를 그대로 받는 기능)으로 시스템 출력음을 캡처해 16kHz mono로 변환합니다.
-아직 음성인식·번역과 연결되지 않은 캡처 확인용 CLI입니다.
+아래는 캡처만 확인하는 CLI입니다. (음성인식·번역까지 연결한 실행은 섹션 14)
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt           # PyAudioWPatch 포함
@@ -154,3 +154,29 @@ $env:PYTHONPATH="src"
 - 오디오는 `--save`를 줄 때만 파일로 저장하며, 기존 파일은 덮어쓰지 않습니다. 저장한 녹음 파일은 Git에 올리지 마세요.
 - 게임 프로세스에 접근(Hook, 메모리 읽기)하지 않고 Windows 오디오 API만 사용합니다.
 - 장치 분리, 실행 중 기본 장치 변경은 아직 검증하지 않았습니다. 장치를 바꿨다면 다시 실행하세요.
+
+## 14. 실행 방법 (실시간 시스템 오디오 번역, Windows 전용)
+
+Windows에서 재생되는 영어 음성을 캡처해 발화가 끝날 때마다 영어 원문과 한국어 번역을 터미널에 출력합니다.
+섹션 10의 설치와 번역 모델이 필요하며, 음성인식 모델(`base.en`)도 `models/`에 미리 있어야 합니다.
+(실시간 CLI는 기본적으로 오프라인 모드라 모델을 내려받지 않습니다. 없다면 섹션 12를 한 번 실행하세요.)
+
+```powershell
+$env:PYTHONPATH="src"
+.\.venv\Scripts\python.exe -m gamelingua.integration.live_cli --list           # 출력 장치 목록 (* = 기본 장치)
+.\.venv\Scripts\python.exe -m gamelingua.integration.live_cli                  # 기본 장치, Ctrl+C까지
+.\.venv\Scripts\python.exe -m gamelingua.integration.live_cli --device 10 --seconds 30
+
+# 실제 장치 통합 테스트 (스피커에서 소리가 납니다, 전체 60초 제한)
+$env:GAMELINGUA_TEST_AUDIO="1"; $env:GAMELINGUA_TEST_WAV="sample.wav"
+$env:GAMELINGUA_TEST_MT_MODEL="models/nllb-200-distilled-600M-ct2-int8"
+.\.venv\Scripts\python.exe -m pytest tests/test_live_real.py -s
+```
+
+- `listening:` 줄이 나온 뒤에 영어 음성을 재생하세요. 모델 로딩이 끝나야 캡처를 시작합니다.
+- Ctrl+C 한 번: 캡처를 멈추고 남은 발화를 처리한 뒤 요약(지연시간, 큐 유실, CPU·메모리)을 출력합니다. 두 번: 남은 발화를 건너뜁니다.
+- 주요 옵션: `--model`, `--model-dir`, `--threads`, `--no-glossary`, `--config <JSON>`, `--verbose` (콘솔에 INFO 로그)
+- 음성은 파일로 저장하지 않고, 인식문·번역문은 화면에만 출력합니다. 로그에는 상태와 처리 시간만 남습니다.
+- 게임뿐 아니라 해당 출력 장치의 **모든 소리**가 입력됩니다. 게임 프로세스에는 접근하지 않습니다.
+- 발화 종료 → 출력 평균 지연시간은 **1.39초**(8회 연속 재생, 최대 1.56초)로 **목표 1초 미만에 미달**합니다.
+- **STT 오인식이 있고 번역 품질이 낮아** 뜻이 전달되지 않는 문장이 있습니다. WER은 아직 측정하지 않았습니다. (측정값: `docs/DEVLOG.md`)

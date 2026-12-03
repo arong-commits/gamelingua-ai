@@ -52,6 +52,7 @@ class CaptureStats:
     overlap_seconds: float = 0.0  # late audio that covers time already filled with zeros
     skipped_seconds: float = 0.0  # time not filled because of MAX_FILL_SECONDS
     chunks_out: int = 0
+    queue_peak: int = 0           # largest audio queue backlog (blocks)
 
 
 def _load_pyaudio():
@@ -340,6 +341,7 @@ class LoopbackCapture:
     def _sync_stats(self) -> None:
         self.stats.blocks_dropped = self._queue.dropped_count
         self.stats.input_overflows = self._overflows
+        self.stats.queue_peak = self._queue.peak_size
 
     def _check_health(self) -> None:
         if self._clock() < self._next_health:
