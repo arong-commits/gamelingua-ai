@@ -215,3 +215,67 @@ $env:GAMELINGUA_TEST_MT_MODEL="models/nllb-200-distilled-600M-ct2-int8"
 - 용어 규칙 오작동: 문장 맨 앞의 관사 "A"도 사이트로 인식함 ("A site for games." → "Area A for games.", 실행으로 확인, 미수정)
 - README.md에 번역 실행 방법과 NLLB 비상업적 라이선스 제한 추가 (섹션 10, 11)
 
+
+## 2026-12-03 - DAY 2: VAD → STT → 번역 통합
+
+브랜치 `feature/stt-translation-integration`. 기존 모듈과 로컬 모델을 재사용했고, 추가 다운로드·의존성은 없다.
+
+### 변경 내용
+- `integration/stream.py`: `translate_stream` — VAD → `speech_queue` → Worker(STT) → `text_queue` → Worker(번역)
+  - STT·번역 모델은 스트림 시작 전에 1회 로딩 후 재사용
+  - 발화별 상태(`ok`, `empty`, `stt_failed`, `translation_failed`)와 STT / 번역 / 전체 시간 기록
+  - 번역 실패 시 영어 원문은 유지하고 다음 발화를 계속 처리
+  - 로그에는 상태·시간·글자 수만 남김. 예외 메시지에 발화가 섞일 수 있어 예외 종류만 기록
+- `integration/cli.py`: WAV 파일 처리, `--realtime` 실시간 입력 시뮬레이션
+- 테스트: `test_integration.py` (Mock 19개), `test_integration_real.py` (실제 모델 1개)
+- 기존 모듈 코드는 수정하지 않음
+
+### 실행 방법 (PowerShell)
+```
+$env:PYTHONPATH="src"
+$env:HF_HUB_OFFLINE="1"    # 로컬에 받아 둔 모델만 사용
+.\.venv\Scripts\python.exe -m gamelingua.integration.cli sample.wav
+.\.venv\Scripts\python.exe -m gamelingua.integration.cli sample.wav --realtime
+# 실제 모델 통합 테스트
+$env:GAMELINGUA_TEST_WAV="sample.wav"
+$env:GAMELINGUA_TEST_MT_MODEL="models/nllb-200-distilled-600M-ct2-int8"
+.\.venv\Scripts\python.exe -m pytest tests/test_integration_real.py -s
+```
+
+### 실제 실행 결과 (`sample.wav` 4.5초, base.en + NLLB, CPU)
+| 구간 | 영어 (STT) | 한국어 | STT | 번역 | 전체 (파일 / 실시간) |
+|---|---|---|---|---|---|
+| 0.00~1.95s | 2 Nm at A main | A 메인에서 2 Nm | 1.90 / 1.78s | 0.63 / 0.64s | 2.53 / 2.43s |
+| 2.34~3.94s | Locate to be safe. | 안전하기 위해 위치. | 1.78 / 1.91s | 0.66 / 0.51s | 4.26 / 2.42s |
+
+- "전체"는 VAD가 발화를 내보낸 시점부터 번역 완료까지(큐 대기 포함). VAD의 무음 대기(500ms)와 모델 로딩은 제외
+- 스트림 전체: 파일 4.43s, 실시간 6.90s (음성 재생 시간 포함). 모델 로딩: 3.09s / 2.81s
+- 1회 실행 참고값이며 상세 벤치마크 아님
+
+### 검증 상태
+| 항목 | 방식 | 상태 |
+|---|---|---|
+| 일반 테스트 (기존 123 + 신규 19) | **Mock**, `pytest -m "not slow"` (Windows) | ✅ 142개 통과 |
+| 실제 모델 테스트 (기존 17 + 신규 1) | **실제 모델**, `pytest -m slow`, `HF_HUB_OFFLINE=1` | ✅ 18개 통과 |
+| CLI 파일 / `--realtime` | **실제 모델**, `sample.wav` | ✅ 종료 코드 0, 큐 drop 0 |
+| 번역 품질 | 사람이 확인 | ⚠️ STT 오인식이 그대로 번역되어 의미가 틀림 |
+| 지연시간 목표 (1초 미만) | 위 측정값 | ❌ 미달 (발화당 약 2.4초 이상) |
+| 실시간 WASAPI 캡처, 오버레이 | - | ⬜ 미구현 |
+
+### 남은 문제
+- STT 오인식 ("2 Nm", "Locate to be safe.")이 번역 품질을 결정함 → 정확도 개선은 별도 과제
+- 지연의 대부분은 STT (발화당 약 1.8~1.9초) → 상세 측정과 개선은 별도 과제
+
+### 환경 오류 및 복구 (2026-12-03)
+- 오류: Windows 앱 제어 정책이 DLL을 차단하여 통합 엔진 검증을 보류함
+- 복구: 차단 문제 해결 후 CTranslate2 4.9.1, Git Bash 5.3.20 정상 실행 확인. 코드 수정, 패키지 재설치, 모델 추가 다운로드 없음
+- 재검증 (`HF_HUB_OFFLINE=1`): 일반 테스트 142개 통과, 실제 모델 테스트 18개 통과, CLI 파일 / `--realtime` 종료 코드 0, 큐 drop 0
+- 재실행 측정값 (`sample.wav`, 각 1회):
+
+| 모드 | 발화별 STT | 발화별 번역 | 발화별 전체 | 모델 로딩 | 스트림 전체 |
+|---|---|---|---|---|---|
+| 파일 | 0.64 / 0.69s | 0.30 / 0.21s | 0.95 / 1.53s | 2.40s | 1.57s |
+| `--realtime` | 0.58 / 0.51s | 0.24 / 0.22s | 0.82 / 0.73s | 2.51s | 5.11s |
+
+- 위 실제 실행 결과보다 빠르게 측정됨. 차이의 원인은 확인하지 않음
+- "전체"에는 VAD 무음 대기(500ms)가 빠져 있으므로, 이 값만으로 지연시간 목표(1초 미만) 달성으로 판단하지 않음
