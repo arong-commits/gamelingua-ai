@@ -90,7 +90,7 @@ This project is currently under development.
 ## 10. 실행 방법 (번역 엔진)
 
 Windows PowerShell, Python 3.11 기준입니다. 아래는 영어 문장을 입력하면 한국어로 번역하는 CLI입니다.
-음성(WAV) 입력은 섹션 12, 시스템 오디오 캡처는 섹션 13, 실시간 번역은 섹션 14를 참고하세요. 오버레이는 아직 구현되지 않았습니다.
+음성(WAV) 입력은 섹션 12, 시스템 오디오 캡처는 섹션 13, 실시간 번역은 섹션 14, 자막 오버레이 데모는 섹션 15, 실시간 번역 + 오버레이는 섹션 16을 참고하세요.
 
 ```powershell
 # 가상환경 생성 및 패키지 설치 (최초 1회)
@@ -180,3 +180,75 @@ $env:GAMELINGUA_TEST_MT_MODEL="models/nllb-200-distilled-600M-ct2-int8"
 - 게임뿐 아니라 해당 출력 장치의 **모든 소리**가 입력됩니다. 게임 프로세스에는 접근하지 않습니다.
 - 발화 종료 → 출력 평균 지연시간은 **1.39초**(8회 연속 재생, 최대 1.56초)로 **목표 1초 미만에 미달**합니다.
 - **STT 오인식이 있고 번역 품질이 낮아** 뜻이 전달되지 않는 문장이 있습니다. WER은 아직 측정하지 않았습니다. (측정값: `docs/DEVLOG.md`)
+
+## 15. 실행 방법 (자막 오버레이 UI 데모, Windows)
+
+화면 왼쪽 하단에 한국어 자막을 표시하는 PySide6 오버레이입니다. 아래는 AI 모델 없이 UI만 확인하는 **Mock 자막 데모**입니다. (실시간 번역 연결은 섹션 16)
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt            # PySide6-Essentials 포함
+$env:PYTHONPATH="src"
+.\.venv\Scripts\python.exe -m gamelingua.overlay.demo                    # 반복 재생, Ctrl+C로 종료
+.\.venv\Scripts\python.exe -m gamelingua.overlay.demo --once             # 한 번 재생 후 종료 (약 36초)
+.\.venv\Scripts\python.exe -m gamelingua.overlay.demo --list-screens     # 모니터 목록 (* = 주 모니터)
+.\.venv\Scripts\python.exe -m gamelingua.overlay.demo --screen 1 --seconds 30
+.\.venv\Scripts\python.exe -m gamelingua.overlay.demo --config overlay.json
+.\.venv\Scripts\python.exe -m pytest tests/test_overlay.py               # 화면에 표시하지 않는 단위 테스트
+```
+
+### 동작
+
+- 왼쪽 20px, 하단 120px 위치. 글 길이에 맞춰 최대 280×56px까지 늘어나며, 자막이 없으면 창을 숨깁니다.
+- 검은 배경(불투명도 50%)에 불투명한 흰 글자(16px). 최대 2줄, 자막마다 5초 유지, 새 자막이 오면 오래된 것부터 사라집니다.
+- 2줄을 넘는 번역문은 둘째 줄 끝을 `…`로 줄입니다. (뒷부분은 보이지 않음)
+- 항상 위, 클릭 통과, 포커스를 가져가지 않음, 작업 표시줄에 표시하지 않음
+- 창을 클릭할 수 없으므로 **종료는 실행한 콘솔에서 Ctrl+C**(또는 `--seconds`)로 합니다.
+
+### 설정 변경
+
+바꿀 항목만 JSON 파일에 적고 `--config`로 전달합니다. 크기 값은 Windows 배율이 적용되기 전의 논리 픽셀입니다.
+
+```json
+{
+  "overlay_screen": -1,
+  "overlay_margin_left": 20,
+  "overlay_margin_bottom": 120,
+  "overlay_max_width": 280,
+  "overlay_max_height": 56,
+  "overlay_background_opacity": 0.5,
+  "overlay_font_size": 16,
+  "subtitle_seconds": 5.0,
+  "max_subtitle_lines": 2
+}
+```
+
+- `overlay_screen`: 모니터 번호, `-1`은 주 모니터. 없는 번호면 주 모니터를 사용합니다.
+- 글자를 키우면 `overlay_max_height`도 늘려야 2줄이 유지됩니다. (예: 32px는 높이 100 이상)
+
+### 한계
+
+- 게임 프로세스에 접근하지 않는 일반 창입니다. 창 모드·테두리 없는 창 모드를 대상으로 하며 **독점 전체 화면에서의 표시는 보장하지 않습니다.**
+- 실제 게임 위 표시, 안티치트 환경, FPS 영향, 다중 모니터는 아직 검증하지 않았습니다.
+- 라이선스: PySide6는 LGPL-3.0(선택 라이선스)로 사용합니다. 배포 시 라이선스 고지와 라이브러리 교체 가능 조건을 지켜야 합니다.
+- 측정값과 검증 범위: `docs/DEVLOG.md`, 선정 근거: `docs/DECISIONS.md` 28~30
+
+## 16. 실행 방법 (실시간 번역 + 자막 오버레이, Windows 전용)
+
+시스템 출력음의 영어 음성을 번역해 한국어 번역문만 오버레이에 표시합니다. 필요한 모델은 섹션 14와 같습니다.
+
+```powershell
+$env:PYTHONPATH="src"
+.\.venv\Scripts\python.exe -m gamelingua.integration.overlay_cli                  # 기본 장치, Ctrl+C까지
+.\.venv\Scripts\python.exe -m gamelingua.integration.overlay_cli --device 10 --screen 0 --seconds 30
+.\.venv\Scripts\python.exe -m gamelingua.integration.overlay_cli --list           # 출력 장치 목록
+.\.venv\Scripts\python.exe -m gamelingua.integration.overlay_cli --list-screens   # 모니터 목록
+```
+
+- 모델을 불러온 뒤 `listening:` 줄이 나오면 영어 음성을 재생하세요.
+- 오버레이에는 한국어 번역문만, 터미널에는 섹션 14와 같은 원문·번역·지연시간이 출력됩니다. 인식·번역에 실패한 발화는 오버레이에 표시하지 않습니다.
+- 무음이면 창이 숨겨집니다. 자막 위치·크기·시간은 섹션 15의 설정을 `--config`로 바꿉니다.
+- 종료: 콘솔에서 Ctrl+C (남은 발화를 처리하고 바로 닫음, 두 번 누르면 건너뜀). `--seconds`로 끝난 경우에는 마지막 자막이 사라진 뒤 닫습니다.
+- 기존 터미널 전용 실행(`live_cli`)은 그대로 사용할 수 있습니다.
+- 발화 종료 → 번역 출력 평균 약 **1.36초**(4회 연속 재생)로 **목표 1초 미만에 미달**하며, STT 오인식과 낮은 번역 품질도 그대로입니다.
+- 실제 게임 위 동작은 검증하지 않았고, 독점 전체 화면은 지원을 보장하지 않습니다.
+- 실제 장치 테스트(섹션 14의 환경변수 필요): `.\.venv\Scripts\python.exe -m pytest tests/test_live_real.py -s` (터미널·오버레이 각 1개, 각 60초 제한)

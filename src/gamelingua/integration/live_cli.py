@@ -17,6 +17,7 @@ import signal
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import replace
 
 from gamelingua.audio.capture import (CaptureError, list_loopback_devices, select_device)
@@ -105,7 +106,18 @@ def format_summary(result, wall: float, cpu: float, memory_start, memory_end) ->
     return "\n".join(lines)
 
 
-def _run(args, config, stop, abort) -> int:
+def run_session(args, config, stop, abort, on_translation=None, on_listening=None) -> int:
+    """Load the models and translate until `stop` is set. Return the exit code.
+
+    `on_translation(segment)` is called from a worker thread for every translated utterance
+    (the overlay uses it); results are printed to the terminal either way. `on_listening()`
+    is called once, when the capture has started.
+    """
+    def on_segment(segment):
+        if on_translation is not None and segment.status == OK:
+            on_translation(segment)
+        _print_segment(segment)
+
     # Check the device first: a typo should not cost a model load.
     select_device(list_loopback_devices(), args.device)
 
@@ -127,6 +139,8 @@ def _run(args, config, stop, abort) -> int:
 
     def started(device):
         usage.update(wall=time.monotonic(), cpu=time.process_time(), memory=memory_mb())
+        if on_listening is not None:
+            on_listening()
         print(f"listening: [{device.index}] {device.name} ({device.sample_rate} Hz). "
               "Press Ctrl+C to stop.", flush=True)
 
@@ -135,7 +149,7 @@ def _run(args, config, stop, abort) -> int:
 
     result = run_live(config, recognizer, translator, device=args.device,
                       duration=args.seconds or None, stop_event=stop, abort_event=abort,
-                      classifier=classifier, on_segment=_print_segment,
+                      classifier=classifier, on_segment=on_segment,
                       on_capture_start=started, on_capture_stop=stopped)
     if usage:
         wall, cpu = time.monotonic() - usage["wall"], time.process_time() - usage["cpu"]
@@ -150,8 +164,9 @@ def _run(args, config, stop, abort) -> int:
     return 0
 
 
-def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="Live system audio (English) -> Korean text")
+def build_parser(description: str) -> argparse.ArgumentParser:
+    """Options shared by the terminal CLI and the overlay entry point."""
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--list", action="store_true", help="list output (loopback) devices")
     parser.add_argument("--device", help="device index or part of its name (default: default output)")
     parser.add_argument("--seconds", type=float, default=0.0, help="0 = until Ctrl+C (default)")
@@ -161,23 +176,24 @@ def main(argv=None) -> int:
     parser.add_argument("--threads", type=int, help="number of CPU threads for translation")
     parser.add_argument("--no-glossary", action="store_true", help="disable Valorant term rewriting")
     parser.add_argument("--verbose", action="store_true", help="show INFO logs on the console")
-    args = parser.parse_args(argv)
-    if args.seconds < 0:
-        parser.error("--seconds must be >= 0")
+    return parser
 
-    try:
-        config = load_config(args.config)
-        overrides = {name: value for name, value in (
-            ("stt_model", args.model), ("translation_model_dir", args.model_dir),
-            ("translation_cpu_threads", args.threads)) if value is not None}
-        if args.no_glossary:
-            overrides["translation_use_glossary"] = False
-        config = replace(config, **overrides)
-        validate_config(config)
-    except (OSError, ValueError) as e:
-        print(f"config error: {e}", file=sys.stderr)
-        return 2
 
+def load_session_config(args):
+    """Config file plus command line overrides. Raises OSError / ValueError."""
+    config = load_config(args.config)
+    overrides = {name: value for name, value in (
+        ("stt_model", args.model), ("translation_model_dir", args.model_dir),
+        ("translation_cpu_threads", args.threads)) if value is not None}
+    if args.no_glossary:
+        overrides["translation_use_glossary"] = False
+    config = replace(config, **overrides)
+    validate_config(config)
+    return config
+
+
+def prepare_process(args, config) -> None:
+    """Offline mode, console encoding and logging."""
     # Never download a model during a live run (must be set before huggingface_hub is imported).
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
     # Windows consoles/pipes may use cp949: replace unprintable characters instead of crashing.
@@ -189,27 +205,53 @@ def main(argv=None) -> int:
             if not isinstance(handler, logging.FileHandler):
                 handler.setLevel(logging.WARNING)
 
-    # First Ctrl+C: stop capturing and finish. Second Ctrl+C: stop waiting.
-    stop, abort = threading.Event(), threading.Event()
 
+@contextmanager
+def stop_signals(stop, abort):
+    """First Ctrl+C sets `stop` (finish pending work), the second one sets `abort`."""
     def on_signal(*_):
         (abort if stop.is_set() else stop).set()
 
     names = [n for n in ("SIGINT", "SIGBREAK") if hasattr(signal, n)]
     previous = {n: signal.signal(getattr(signal, n), on_signal) for n in names}
     try:
-        if args.list:
-            for d in list_loopback_devices():
-                mark = "*" if d.is_default else " "
-                print(f"{mark} [{d.index}] {d.name}  ({d.sample_rate} Hz, {d.channels} ch)")
-            return 0
-        return _run(args, config, stop, abort)
-    except (CaptureError, OSError) as e:
-        print(f"error: {e}", file=sys.stderr)
-        return 1
+        yield
     finally:
         for name, handler in previous.items():
             signal.signal(getattr(signal, name), handler)
+
+
+def list_devices() -> int:
+    try:
+        for d in list_loopback_devices():
+            mark = "*" if d.is_default else " "
+            print(f"{mark} [{d.index}] {d.name}  ({d.sample_rate} Hz, {d.channels} ch)")
+    except (CaptureError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def main(argv=None) -> int:
+    parser = build_parser("Live system audio (English) -> Korean text")
+    args = parser.parse_args(argv)
+    if args.seconds < 0:
+        parser.error("--seconds must be >= 0")
+    try:
+        config = load_session_config(args)
+    except (OSError, ValueError) as e:
+        print(f"config error: {e}", file=sys.stderr)
+        return 2
+    prepare_process(args, config)
+    stop, abort = threading.Event(), threading.Event()
+    with stop_signals(stop, abort):
+        if args.list:
+            return list_devices()
+        try:
+            return run_session(args, config, stop, abort)
+        except (CaptureError, OSError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 1
 
 
 if __name__ == "__main__":
