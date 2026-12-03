@@ -33,6 +33,14 @@ class Config:
     stt_compute_type: str = "int8"  # "int8", "int8_float16", "float16", ...
     stt_beam_size: int = 1          # 1 = fastest (greedy search)
     stt_model_dir: str = "models"   # where downloaded models are cached (git-ignored)
+    # Translation (CTranslate2, CPU). The NLLB model is licensed for NON-COMMERCIAL use only.
+    translation_backend: str = "nllb"
+    translation_model_dir: str = "models/nllb-200-distilled-600M-ct2-int8"  # local folder
+    translation_compute_type: str = "int8"
+    translation_cpu_threads: int = 4   # physical cores of the development PC
+    translation_beam_size: int = 4     # better wording than 1 in our samples, but slower
+    translation_max_input_chars: int = 500
+    translation_use_glossary: bool = True  # rewrite Valorant jargon before translating
     # Shutdown / logging
     join_timeout_seconds: float = 2.0
     log_dir: str = "logs"
@@ -58,6 +66,12 @@ def validate_config(config: Config) -> None:
             raise ValueError(f"{name} must be >= 0")
     if config.stt_beam_size < 1:
         raise ValueError("stt_beam_size must be >= 1")
+    for name in ("translation_backend", "translation_model_dir", "translation_compute_type"):
+        if not getattr(config, name).strip():
+            raise ValueError(f"{name} must not be empty")
+    for name in ("translation_cpu_threads", "translation_beam_size", "translation_max_input_chars"):
+        if getattr(config, name) < 1:
+            raise ValueError(f"{name} must be >= 1")
     for name in ("sample_rate", "chunk_ms", "max_speech_seconds",
                  "subtitle_seconds", "join_timeout_seconds"):
         if getattr(config, name) <= 0:
