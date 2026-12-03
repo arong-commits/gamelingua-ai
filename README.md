@@ -90,7 +90,7 @@ This project is currently under development.
 ## 10. 실행 방법 (번역 엔진)
 
 Windows PowerShell, Python 3.11 기준입니다. 아래는 영어 문장을 입력하면 한국어로 번역하는 CLI입니다.
-음성(WAV) 입력은 섹션 12를 참고하세요. 실시간 오디오 캡처와 오버레이는 아직 구현되지 않았습니다.
+음성(WAV) 입력은 섹션 12, 시스템 오디오 캡처는 섹션 13을 참고하세요. 캡처와 번역의 연결, 오버레이는 아직 구현되지 않았습니다.
 
 ```powershell
 # 가상환경 생성 및 패키지 설치 (최초 1회)
@@ -135,3 +135,22 @@ $env:PYTHONPATH="src"
 - `--realtime`은 WAV를 실제 재생 속도로 입력하며, 처리가 밀리면 큐에서 오래된 발화를 버립니다.
 - 인식·번역된 문장은 화면에만 출력하고 로그 파일(`logs/app.log`)에는 저장하지 않습니다.
 - 현재 인식 정확도와 지연시간은 성능 목표에 미치지 못합니다. (측정값: `docs/DEVLOG.md`)
+
+## 13. 실행 방법 (시스템 오디오 캡처, Windows 전용)
+
+WASAPI loopback(스피커로 나가는 소리를 그대로 받는 기능)으로 시스템 출력음을 캡처해 16kHz mono로 변환합니다.
+아직 음성인식·번역과 연결되지 않은 캡처 확인용 CLI입니다.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt           # PyAudioWPatch 포함
+$env:PYTHONPATH="src"
+.\.venv\Scripts\python.exe -m gamelingua.audio.capture_cli --list       # 출력 장치 목록 (* = 기본 장치)
+.\.venv\Scripts\python.exe -m gamelingua.audio.capture_cli              # 기본 장치 10초 캡처
+.\.venv\Scripts\python.exe -m gamelingua.audio.capture_cli --device 10 --seconds 0   # 지정 장치, Ctrl+C까지
+.\.venv\Scripts\python.exe -m gamelingua.audio.capture_cli --save capture.wav        # 요청한 경우에만 저장
+```
+
+- `--device`에는 목록의 번호나 장치 이름 일부를 씁니다.
+- 오디오는 `--save`를 줄 때만 파일로 저장하며, 기존 파일은 덮어쓰지 않습니다. 저장한 녹음 파일은 Git에 올리지 마세요.
+- 게임 프로세스에 접근(Hook, 메모리 읽기)하지 않고 Windows 오디오 API만 사용합니다.
+- 장치 분리, 실행 중 기본 장치 변경은 아직 검증하지 않았습니다. 장치를 바꿨다면 다시 실행하세요.
