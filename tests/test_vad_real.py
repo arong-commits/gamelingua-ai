@@ -7,13 +7,14 @@ Environment variables:
 The VAD tests need no download (the Silero model ships inside faster-whisper).
 Run: pytest -m slow
 """
+import math
 import os
 
 import numpy as np
 import pytest
 
 from gamelingua.audio.preprocess import iter_wav_chunks, read_wav, to_stt_format
-from gamelingua.audio.vad import StreamingSegmenter
+from gamelingua.audio.vad import FRAME_SAMPLES, FRAME_SECONDS, SileroClassifier, StreamingSegmenter
 from gamelingua.config import Config
 
 WAV = os.environ.get("GAMELINGUA_TEST_WAV")
@@ -53,9 +54,39 @@ def test_real_vad_finds_speech_between_silences(speech):
     assert stats.queue_dropped == 0
 
 
+class RecordingClassifier(SileroClassifier):
+    """Real Silero VAD that also keeps every probability the segmenter saw."""
+
+    def __init__(self, warmup_frames):
+        super().__init__(warmup_frames)
+        self.probs = []
+
+    def speech_probs(self, audio):
+        probs = super().speech_probs(audio)
+        self.probs += list(probs)
+        return probs
+
+
 def test_real_vad_max_length_cuts_continuous_speech(speech):
-    out, _ = run_vad(speech, Config(max_speech_seconds=2.0, vad_min_silence_ms=5000))
-    assert len(out) >= 3 and all(u.duration <= 2.0 + 1e-6 for u in out)
+    # Repeat the file to at least 8s, so 3+ pieces are needed whatever the WAV length is.
+    audio = np.tile(speech, max(3, math.ceil(8 * 16000 / len(speech))))
+    config = Config(max_speech_seconds=2.0, vad_min_silence_ms=5000)
+    classifier = RecordingClassifier(config.vad_warmup_frames)
+    seg = StreamingSegmenter(config, classifier)
+    out = seg.process(audio) + seg.flush()
+
+    assert len(out) >= 3 and seg.stats.forced_splits >= 2
+    assert all(u.duration <= 2.0 + 1e-6 for u in out)
+    # No loss, no repeat: each piece is the original audio, and every speech frame is in a piece.
+    padded = np.pad(audio, (0, -len(audio) % FRAME_SAMPLES))
+    covered = np.zeros(len(padded) // FRAME_SAMPLES, dtype=bool)
+    for u in out:
+        first = round(u.start_time / FRAME_SECONDS)
+        frames = slice(first, first + len(u.audio) // FRAME_SAMPLES)
+        assert not covered[frames].any()
+        covered[frames] = True
+        assert np.array_equal(u.audio, padded[first * FRAME_SAMPLES:frames.stop * FRAME_SAMPLES])
+    assert not (np.array(classifier.probs)[~covered] >= config.vad_threshold).any()
 
 
 def test_real_vad_model_is_loaded_once():

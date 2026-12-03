@@ -132,6 +132,12 @@ class UtteranceDetector:
         if self._silence_run >= self.min_silence_frames:
             self._finish(finished)
         elif len(self._frames) >= self.max_frames:
+            if self._speech_frames == 0:
+                # A whole window after a split had no speech: the speaker stopped. Do not send
+                # silence to STT; go back to waiting (the last frames stay as pre-roll).
+                self._preroll.extend(self._frames)
+                self._reset()
+                return finished
             # Too long: cut here and keep listening (the speaker is still talking).
             self._emit(finished, trim=0, forced=True)
             self._frames, self._speech_frames, self._silence_run = [], 0, 0
