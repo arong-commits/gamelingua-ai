@@ -24,6 +24,14 @@ class Config:
     # Subtitles
     subtitle_seconds: float = 5.0
     max_subtitle_lines: int = 2
+    # Overlay window (sizes are logical pixels: Windows display scaling is applied on top)
+    overlay_screen: int = -1              # monitor index, -1 = primary monitor
+    overlay_margin_left: int = 20
+    overlay_margin_bottom: int = 120
+    overlay_max_width: int = 280
+    overlay_max_height: int = 56
+    overlay_background_opacity: float = 0.5   # 0 = invisible, 1 = solid black
+    overlay_font_size: int = 16
     # Language (MVP: English -> Korean only)
     source_language: str = "en"
     target_language: str = "ko"
@@ -56,6 +64,18 @@ def validate_config(config: Config) -> None:
     for name in ("stt_model", "stt_device", "stt_compute_type"):
         if not getattr(config, name).strip():
             raise ValueError(f"{name} must not be empty")
+    for name in ("overlay_margin_left", "overlay_margin_bottom"):
+        if getattr(config, name) < 0:
+            raise ValueError(f"{name} must be >= 0")
+    if config.overlay_screen < -1:
+        raise ValueError("overlay_screen must be -1 (primary) or a monitor index")
+    if config.overlay_max_width < 50:
+        raise ValueError("overlay_max_width must be >= 50")
+    for name in ("overlay_max_height", "overlay_font_size"):
+        if getattr(config, name) < 1:
+            raise ValueError(f"{name} must be >= 1")
+    if not 0.0 <= config.overlay_background_opacity <= 1.0:
+        raise ValueError("overlay_background_opacity must be between 0 and 1")
     if not 0.0 < config.vad_threshold < 1.0:
         raise ValueError("vad_threshold must be between 0 and 1")
     for name in ("vad_min_silence_ms", "vad_min_speech_ms", "vad_block_frames"):

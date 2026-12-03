@@ -30,13 +30,17 @@ def kill_tree(pid):
     subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, timeout=10)
 
 
-def test_system_audio_is_translated():
+@pytest.mark.parametrize("entry", ["live_cli", "overlay_cli"])
+def test_system_audio_is_translated(entry):
     import winsound
+    if entry == "overlay_cli":
+        pytest.importorskip("PySide6")   # shows the real overlay on the screen
 
     env = dict(os.environ, PYTHONPATH=str(ROOT / "src"), PYTHONIOENCODING="utf-8",
                HF_HUB_OFFLINE="1")
+    env.pop("QT_QPA_PLATFORM", None)     # overlay unit tests set "offscreen" in this process
     process = subprocess.Popen(
-        [sys.executable, "-u", "-m", "gamelingua.integration.live_cli",
+        [sys.executable, "-u", "-m", f"gamelingua.integration.{entry}",
          "--seconds", "14", "--model-dir", MODEL],
         cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         text=True, encoding="utf-8", errors="replace")
@@ -65,3 +69,5 @@ def test_system_audio_is_translated():
     assert not timed_out.is_set(), f"no exit within {TIMEOUT_SECONDS}s"
     assert process.returncode == 0
     assert "KO: " in output and "lost utterances 0" in output
+    if entry == "overlay_cli":
+        assert "overlay: subtitles shown" in output and "subtitles shown 0" not in output
