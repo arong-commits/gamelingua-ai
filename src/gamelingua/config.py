@@ -13,8 +13,14 @@ class Config:
     audio_queue_size: int = 100
     speech_queue_size: int = 3
     text_queue_size: int = 5
-    # VAD
-    max_speech_seconds: float = 10.0
+    # VAD (Silero VAD bundled with faster-whisper) and utterance detection
+    vad_threshold: float = 0.5        # speech probability >= this -> speech frame
+    vad_min_silence_ms: int = 500     # this much silence ends an utterance
+    vad_min_speech_ms: int = 250      # shorter sounds (clicks, coughs) are discarded
+    vad_pad_ms: int = 200             # audio kept before the start / after the end
+    vad_block_frames: int = 4         # frames classified per call (4 x 32ms = 128ms)
+    vad_warmup_frames: int = 8        # past frames re-fed to the VAD model as context
+    max_speech_seconds: float = 10.0  # longer speech is cut into pieces
     # Subtitles
     subtitle_seconds: float = 5.0
     max_subtitle_lines: int = 2
@@ -42,6 +48,14 @@ def validate_config(config: Config) -> None:
     for name in ("stt_model", "stt_device", "stt_compute_type"):
         if not getattr(config, name).strip():
             raise ValueError(f"{name} must not be empty")
+    if not 0.0 < config.vad_threshold < 1.0:
+        raise ValueError("vad_threshold must be between 0 and 1")
+    for name in ("vad_min_silence_ms", "vad_min_speech_ms", "vad_block_frames"):
+        if getattr(config, name) < 1:
+            raise ValueError(f"{name} must be >= 1")
+    for name in ("vad_pad_ms", "vad_warmup_frames"):
+        if getattr(config, name) < 0:
+            raise ValueError(f"{name} must be >= 0")
     if config.stt_beam_size < 1:
         raise ValueError("stt_beam_size must be >= 1")
     for name in ("sample_rate", "chunk_ms", "max_speech_seconds",

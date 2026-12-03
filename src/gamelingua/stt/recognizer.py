@@ -74,19 +74,26 @@ class Recognizer:
         path = Path(wav_path)
         if not path.is_file():
             raise AudioFileError(f"audio file not found: {path}")
+        return self._transcribe(str(path), path.name)
+
+    def transcribe_audio(self, audio, label: str = "audio") -> TranscriptionResult:
+        """Transcribe a float32 mono 16kHz numpy array (e.g. one utterance from the VAD)."""
+        return self._transcribe(audio, label)
+
+    def _transcribe(self, model_input, label: str) -> TranscriptionResult:
         model = self.load_model()
         start = time.perf_counter()
         try:
             segments, info = model.transcribe(
-                str(path), language=self.config.source_language,
+                model_input, language=self.config.source_language,
                 beam_size=self.config.stt_beam_size)
             # `segments` is a lazy generator: inference actually runs while we iterate.
             text = " ".join(seg.text.strip() for seg in segments).strip()
         except Exception as e:
-            raise TranscriptionError(f"transcription failed for {path.name}: {e}") from e
+            raise TranscriptionError(f"transcription failed for {label}: {e}") from e
         elapsed = time.perf_counter() - start
         duration = float(getattr(info, "duration", 0.0))
         logger.info("transcribed %s: audio=%.2fs, inference=%.2fs, chars=%d",
-                    path.name, duration, elapsed, len(text))  # text itself is not logged (privacy)
+                    label, duration, elapsed, len(text))  # text itself is not logged (privacy)
         return TranscriptionResult(text=text, language=self.config.source_language,
                                    audio_seconds=duration, elapsed_seconds=elapsed)

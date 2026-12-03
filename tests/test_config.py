@@ -33,3 +33,17 @@ def test_invalid_value_is_rejected(tmp_path):
     p.write_text('{"audio_queue_size": 0}', encoding="utf-8")
     with pytest.raises(ValueError):
         load_config(p)
+
+
+def test_vad_defaults():
+    c = load_config()
+    assert (c.vad_threshold, c.vad_min_silence_ms, c.max_speech_seconds) == (0.5, 500, 10.0)
+
+
+@pytest.mark.parametrize("bad", ['{"vad_threshold": 1.5}', '{"vad_min_silence_ms": 0}',
+                                 '{"vad_block_frames": 0}', '{"vad_pad_ms": -1}'])
+def test_invalid_vad_values_are_rejected(tmp_path, bad):
+    p = tmp_path / "c.json"
+    p.write_text(bad, encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_config(p)

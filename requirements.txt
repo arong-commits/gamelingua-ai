@@ -1,6 +1,7 @@
 # Runtime dependencies. Only add a package when its feature is actually implemented.
 faster-whisper>=1.0   # speech recognition (STT)
 av>=11,<17            # audio decoder used by faster-whisper; PyAV 19 breaks it (see docs/DEVLOG.md)
+# numpy and onnxruntime (Silero VAD) are installed together with faster-whisper.
 #
 # Planned (not installed yet):
 # PySide6          # overlay UI
