@@ -89,8 +89,8 @@ This project is currently under development.
 
 ## 10. 실행 방법 (번역 엔진)
 
-Windows PowerShell, Python 3.11 기준입니다. 현재는 영어 문장을 입력하면 한국어로 번역하는 CLI만 제공하며,
-음성인식 연결과 오버레이는 아직 구현되지 않았습니다.
+Windows PowerShell, Python 3.11 기준입니다. 아래는 영어 문장을 입력하면 한국어로 번역하는 CLI입니다.
+음성(WAV) 입력은 섹션 12를 참고하세요. 실시간 오디오 캡처와 오버레이는 아직 구현되지 않았습니다.
 
 ```powershell
 # 가상환경 생성 및 패키지 설치 (최초 1회)
@@ -119,3 +119,19 @@ $env:GAMELINGUA_TEST_MT_MODEL="models/nllb-200-distilled-600M-ct2-int8"
 > **비상업적 프로토타입 용도로만** 사용할 수 있으며, 상업적 사용·판매에는 사용할 수 없습니다.
 > 상업 배포 전에는 반드시 다른 번역 모델로 교체해야 합니다. (선정 근거: `docs/DECISIONS.md` 18)
 
+
+## 12. 실행 방법 (음성 → 번역 통합)
+
+영어 음성 WAV 파일을 입력하면 발화별로 영어 원문, 한국어 번역, 처리 시간(STT / 번역 / 전체)을 출력합니다.
+섹션 10의 설치와 번역 모델 다운로드가 먼저 필요합니다. 음성인식 모델(`base.en`)은 `models/`에 없으면 최초 실행 시 다운로드됩니다.
+
+```powershell
+$env:PYTHONPATH="src"
+.\.venv\Scripts\python.exe -m gamelingua.integration.cli sample.wav              # 파일 처리
+.\.venv\Scripts\python.exe -m gamelingua.integration.cli sample.wav --realtime   # 실시간 입력 시뮬레이션
+```
+
+- 주요 옵션: `--model <STT 모델>`, `--model-dir <번역 모델 폴더>`, `--threads 2`, `--no-glossary`, `--config <JSON>`
+- `--realtime`은 WAV를 실제 재생 속도로 입력하며, 처리가 밀리면 큐에서 오래된 발화를 버립니다.
+- 인식·번역된 문장은 화면에만 출력하고 로그 파일(`logs/app.log`)에는 저장하지 않습니다.
+- 현재 인식 정확도와 지연시간은 성능 목표에 미치지 못합니다. (측정값: `docs/DEVLOG.md`)
