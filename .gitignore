@@ -226,3 +226,7 @@ __marimo__/
 models/
 logs/
 sample.wav
+
+# Benchmark audio and reports (may contain speech)
+benchmarks/data/
+benchmarks/results/

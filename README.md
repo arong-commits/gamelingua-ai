@@ -252,3 +252,20 @@ $env:PYTHONPATH="src"
 - 발화 종료 → 번역 출력 평균 약 **1.36초**(4회 연속 재생)로 **목표 1초 미만에 미달**하며, STT 오인식과 낮은 번역 품질도 그대로입니다.
 - 실제 게임 위 동작은 검증하지 않았고, 독점 전체 화면은 지원을 보장하지 않습니다.
 - 실제 장치 테스트(섹션 14의 환경변수 필요): `.\.venv\Scripts\python.exe -m pytest tests/test_live_real.py -s` (터미널·오버레이 각 1개, 각 60초 제한)
+
+## 17. 실행 방법 (성능 벤치마크, Windows)
+
+VAD → STT → 번역의 단계별 시간, WER, Whisper 디코딩 재시도를 측정합니다. 필요한 모델은 섹션 14와 같으며 벤치마크 중에는 모델을 내려받지 않습니다.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File benchmarks/make_tts_samples.ps1      # Windows 내장 영어 TTS로 음성과 manifest 생성
+$env:PYTHONPATH="src"
+.\.venv\Scripts\python.exe -m gamelingua.benchmark.run benchmarks/data/manifest.json --repeat 3
+.\.venv\Scripts\python.exe -m pytest tests/test_benchmark.py                   # Mock 테스트
+```
+
+- `--realtime`을 붙이면 실제 속도로 입력해 VAD·큐 대기와 총 지연시간도 측정합니다.
+- 실험 옵션: `--snr 5`(잡음), `--reverse`(재시도 유발), `--temperature 0`, `--stt-threads 2`, `--config`
+- 직접 녹음한 WAV는 manifest에 `wav`와 `reference`(들리는 영어 문장)를 적어 사용합니다.
+- 음성(`benchmarks/data/`)과 인식 문장이 담긴 결과(`benchmarks/results/`)는 git에서 제외합니다.
+- TTS 음성의 결과는 실제 게임·영상 음성을 대표하지 않습니다. 측정값과 원인 분석: `docs/DEVLOG.md`, 설계 근거: `docs/DECISIONS.md` 33
