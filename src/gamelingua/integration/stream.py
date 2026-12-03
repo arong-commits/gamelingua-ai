@@ -36,6 +36,14 @@ class SegmentResult:
     stt_seconds: float = 0.0
     translation_seconds: float = 0.0
     total_seconds: float = 0.0        # VAD emitted the utterance -> done (includes queue waiting)
+    speech_wait_seconds: float = 0.0  # waiting in speech_queue
+    text_wait_seconds: float = 0.0    # waiting in text_queue
+    vad_wait_seconds: float = None    # speech ended -> VAD emitted it (live input only)
+
+    @property
+    def latency_seconds(self):
+        """Speech ended -> result ready, or None if the end of speech has no wall-clock time."""
+        return None if self.vad_wait_seconds is None else self.vad_wait_seconds + self.total_seconds
 
 
 @dataclass
@@ -46,6 +54,17 @@ class RunResult:
     text_dropped: int = 0             # lost before translation (text queue full)
     elapsed_seconds: float = 0.0      # whole stream, model loading not included
     timed_out: bool = False
+    aborted: bool = False             # the caller gave up waiting for pending utterances
+    speech_peak: int = 0              # largest speech queue backlog
+    text_peak: int = 0                # largest text queue backlog
+
+    @property
+    def unfinished(self) -> int:
+        """Utterances with no result that were not dropped by a queue either."""
+        if self.stats is None:
+            return 0
+        return max(0, self.stats.utterances - len(self.segments)
+                   - self.speech_dropped - self.text_dropped)
 
     def count(self, status: str) -> int:
         return sum(1 for s in self.segments if s.status == status)
@@ -54,20 +73,28 @@ class RunResult:
 class _TimestampingQueue:
     """Lets the segmenter push into a BoundedQueue while remembering when each utterance arrived."""
 
-    def __init__(self, target: BoundedQueue):
+    def __init__(self, target: BoundedQueue, speech_end_clock=None):
         self.target = target
+        self.speech_end_clock = speech_end_clock
 
     def put(self, utterance) -> bool:
-        return self.target.put((utterance, time.perf_counter()))
+        now = time.perf_counter()
+        vad_wait = None
+        if self.speech_end_clock is not None:
+            vad_wait = max(0.0, now - self.speech_end_clock(utterance.speech_end_time))
+        return self.target.put((utterance, now, vad_wait))
 
 
 def translate_stream(chunks, config: Config, recognizer, translator, classifier=None,
-                     on_segment=None, wait_seconds: float = 120.0) -> RunResult:
+                     on_segment=None, wait_seconds: float = 120.0, speech_end_clock=None,
+                     abort_event=None) -> RunResult:
     """Run 16kHz mono chunks through VAD, STT and translation. Blocks until finished.
 
     `recognizer` and `translator` are passed in, so each model is loaded only once and can be
     reused for further calls. `on_segment(SegmentResult)` is called from a worker thread as
-    soon as an utterance is done.
+    soon as an utterance is done. `speech_end_clock(stream_seconds)` returns the
+    time.perf_counter() value at which that moment of audio arrived (live input).
+    Setting `abort_event` stops waiting for utterances that are still pending.
     """
     # Load before the stream starts: loading takes seconds and the queues would overflow.
     # A load failure is raised here, once, instead of once per utterance.
@@ -99,9 +126,10 @@ def translate_stream(chunks, config: Config, recognizer, translator, classifier=
         logger.error("%s for segment at %.2fs (%s)", status, segment.start_time, segment.error)
 
     def stt_step(item):
-        utterance, emitted_at = item
-        segment = SegmentResult(utterance.start_time, utterance.end_time)
+        utterance, emitted_at, vad_wait = item
         start = time.perf_counter()
+        segment = SegmentResult(utterance.start_time, utterance.end_time,
+                                speech_wait_seconds=start - emitted_at, vad_wait_seconds=vad_wait)
         try:
             res = recognizer.transcribe_audio(utterance.audio,
                                               label=f"utt@{utterance.start_time:.1f}s")
@@ -112,14 +140,15 @@ def translate_stream(chunks, config: Config, recognizer, translator, classifier=
             fail(segment, STT_FAILED, e)
         else:
             if segment.source_text:
-                return segment, emitted_at  # goes to text_queue
+                return segment, emitted_at, time.perf_counter()  # goes to text_queue
             segment.status = EMPTY
         finish(segment, emitted_at)
         return None
 
     def translation_step(item):
-        segment, emitted_at = item
+        segment, emitted_at, queued_at = item
         start = time.perf_counter()
+        segment.text_wait_seconds = start - queued_at
         try:
             res = translator.translate(segment.source_text)
             segment.translation_seconds = res.elapsed_seconds
@@ -138,7 +167,7 @@ def translate_stream(chunks, config: Config, recognizer, translator, classifier=
     pipeline.add_worker("stt", stt_step, speech_q, text_q)
     pipeline.add_worker("translation", translation_step, text_q)
     segmenter = StreamingSegmenter(config, classifier=classifier,
-                                   out_queue=_TimestampingQueue(speech_q))
+                                   out_queue=_TimestampingQueue(speech_q, speech_end_clock))
     started = time.perf_counter()
     pipeline.start()
     try:
@@ -151,6 +180,9 @@ def translate_stream(chunks, config: Config, recognizer, translator, classifier=
                 done = len(segments)
             # Dropped items never finish, so they count as accounted for.
             if done + speech_q.dropped_count + text_q.dropped_count >= segmenter.stats.utterances:
+                break
+            if abort_event is not None and abort_event.is_set():
+                result.aborted = True
                 break
             if time.monotonic() >= deadline:
                 result.timed_out = True
@@ -165,4 +197,6 @@ def translate_stream(chunks, config: Config, recognizer, translator, classifier=
     result.stats = segmenter.stats
     result.speech_dropped = speech_q.dropped_count
     result.text_dropped = text_q.dropped_count
+    result.speech_peak = speech_q.peak_size
+    result.text_peak = text_q.peak_size
     return result

@@ -14,6 +14,7 @@ class BoundedQueue:
         self._queue = queue.Queue(maxsize=maxsize)
         self._lock = threading.Lock()  # make "drop + put + count" one step
         self.dropped_count = 0
+        self.peak_size = 0             # largest backlog seen
 
     def put(self, item) -> bool:
         """Add an item. If the queue is full, drop the oldest one. Return True if dropped."""
@@ -30,6 +31,7 @@ class BoundedQueue:
                         self.dropped_count += 1
                     except queue.Empty:
                         pass  # a consumer just emptied it; try again
+            self.peak_size = max(self.peak_size, self._queue.qsize())
             if dropped:
                 self._log_drop()
         return dropped

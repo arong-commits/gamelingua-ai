@@ -31,6 +31,7 @@ class Utterance:
     start_time: float          # seconds from the start of the stream
     end_time: float
     forced_split: bool = False  # True if cut because it hit max_speech_seconds
+    speech_end_time: float = None  # end of the last speech frame (end_time includes padding)
 
     @property
     def duration(self) -> float:
@@ -173,7 +174,8 @@ class UtteranceDetector:
             audio=np.concatenate(frames).astype(np.float32),
             start_time=start,
             end_time=start + len(frames) * FRAME_SECONDS,
-            forced_split=forced))
+            forced_split=forced,
+            speech_end_time=start + (len(self._frames) - self._silence_run) * FRAME_SECONDS))
         self.stats.utterances += 1
         if forced:
             self.stats.forced_splits += 1
