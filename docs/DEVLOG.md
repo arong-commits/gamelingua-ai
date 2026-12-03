@@ -477,3 +477,69 @@ $env:GAMELINGUA_TEST_MT_MODEL="models/nllb-200-distilled-600M-ct2-int8"
 - 실제 다중 모니터, 모니터별 배율, 장시간 실행, 실제 게임 음성
 - 사용자가 직접 누른 Ctrl+C (콘솔 이벤트를 프로그램으로 전송해 확인), 실행 중 장치 분리 (Mock으로만 확인)
 - 지연시간 목표(1초 미만) 미달, STT 오인식·번역 품질 문제는 그대로. 성능 최적화는 다음 PR
+
+## 2026-12-03 - 성능 벤치마크와 원인 분석 (`feature/performance-benchmark`)
+
+### 변경 내용
+- `benchmark/run.py`(CLI), `benchmark/probe.py`(디코딩 진단), `benchmark/wer.py`
+- `benchmarks/sentences.json`, `benchmarks/make_tts_samples.ps1` (음성과 결과는 git 제외)
+- `tests/test_benchmark.py` (Mock). 제품 코드와 기본 설정은 변경하지 않음
+
+### 실행 방법
+```powershell
+powershell -ExecutionPolicy Bypass -File benchmarks/make_tts_samples.ps1   # TTS 음성과 manifest 생성
+$env:PYTHONPATH="src"
+.\.venv\Scripts\python.exe -m gamelingua.benchmark.run benchmarks/data/manifest.json --repeat 3
+```
+- 옵션: `--realtime`(VAD·큐 대기), `--snr 5`, `--reverse`, `--temperature 0`, `--stt-threads 2`, `--hotwords`, `--initial-prompt`, `--no-speech-threshold`, `--condition-on-previous-text`, `--whole-file`, `--config`
+- 실제 녹음은 manifest에 `wav`와 `reference`(들리는 영어 문장)를 적어 사용
+- 진단 읽는 법: `decode_calls` > 1이면 temperature fallback 재시도, `encoder_calls` > 1이면 여러 window 처리, `cpu_cores`가 평소보다 크게 낮으면 CPU를 충분히 할당받지 못했을 가능성
+
+### 현재 설정 (코드와 faster-whisper 1.2.1 기본값 확인)
+| 항목 | 값 |
+|---|---|
+| STT 모델 / compute_type | base.en / int8, CPU |
+| STT CPU 스레드 | 지정 안 함 (라이브러리 기본) |
+| Beam size | 1 |
+| Temperature fallback | 켜짐: 0.0~1.0 6단계 (`compression_ratio` > 2.4 또는 `avg_logprob` < -1.0이면 재시도, 재시도는 `best_of`=5 샘플링) |
+| initial_prompt / hotwords | 없음 |
+| condition_on_previous_text | True (발화마다 별도 호출이라 발화 사이에는 이어지지 않음) |
+| no_speech_threshold | 0.6 |
+| VAD threshold / 종료 무음 / Pre-roll | 0.5 (종료 판정 0.35) / 500ms(실제 16프레임 = 512ms) / 200ms(7프레임), 분류 단위 128ms |
+| 번역 | NLLB-200 600M int8, 4스레드, beam 4, max_decoding_length 256, 용어 규칙 켜짐 |
+
+### 측정 결과 (i5-1135G7 4코어, TTS 8문장 × 3회, 초)
+| 조건 | WER | STT 평균 / 최대 | 번역 평균 / 최대 | 재시도 발화 |
+|---|---|---|---|---|
+| 깨끗한 음성 (순차) | 0.0% | 0.62 / 0.71 | - | 0 / 24 |
+| 깨끗한 음성 (실시간) | 0.0% | 0.55 / 0.69 | 0.25 / 0.57 | 0 / 24 |
+| SNR 20 / 10 / 5 / 0 dB | 5.6 / 8.3 / 13.9 / 27.8% | 평균 0.69 / 0.78 / 0.68 / 0.69 | 평균 0.25~0.31 | 모두 0 / 24 |
+
+- 실시간 모드: VAD 대기 0.56 / 0.63, 큐 대기 0.00, 총 지연 1.36 / 1.72, 큐 drop 0, 메모리 로딩 후 875MB / 최대 1189MB
+- STT 시간의 대부분은 인코더(약 0.5~0.6초)이며 0.8초 발화와 2.8초 발화가 비슷함 (Whisper는 입력을 30초 길이로 채워 처리)
+- SNR 5·0dB에서 `--temperature 0`은 WER과 시간에 차이가 없었음 (재시도가 원래 없었음)
+
+| 부하 없는 STT 스레드 | STT 평균 / 최대 | 번역 평균 |
+|---|---|---|
+| 2 | 0.74 / 0.81 | 0.23 |
+| 4 | 0.67 / 0.75 | 0.26 |
+| 8 | 0.80 / 0.95 | 0.32 |
+
+### 원인 분석
+| 현상 | 확인된 것 | 확인되지 않은 것 |
+|---|---|---|
+| STT 2~3초 급증 | **재시도로 재현 가능:** 거꾸로 재생한 음성(약 2.2초)은 디코딩 6회, 2.54초와 3.81초(임시 스크립트), `temperature 0`이면 1회 0.73초. `--reverse` 24발화 중 9개가 재시도, STT 평균 2.76초(재시도 없음 0.65초), 최대 3.58초. `--reverse --temperature 0`은 재시도 0, 최대 0.77초. 재시도 결과는 샘플링이라 실행마다 다름 | 실제 영상의 급증이 재시도 때문인지 (해당 음성을 측정하지 않음). 흰 잡음·단일 톤·겹친 음성·SNR 0~20dB에서는 재시도 없음 |
+| CPU 경쟁 | 바쁜 프로세스 4개: STT 평균 1.05~1.24, 최대 1.38. 8개: 한 실행에서 STT 최대 15.4, 번역 최대 56.7, 재시도 0, 사용 코어 약 1개 | 8개 부하의 결과는 실행마다 크게 달랐음(다른 실행은 평소 수준). 원인 미확인, 수치를 일반화하지 않음 |
+| VAD 대기 0.52~0.63초 | 설정 구조와 일치: 종료 무음 512ms + 128ms 단위 분류. 실시간 측정 0.56 / 0.63 | 무음 시간을 줄였을 때의 문장 분리 영향 |
+| "Bye bye." → "안녕하세요" | **번역 모델의 문제:** STT 없이 텍스트만 입력해도 재현, beam 1·4·8 동일. "bye.", "Goodbye."도 같음 | 다른 모델에서의 결과 |
+| STT 오인식 | 잡음이 커질수록 WER 증가 | 실제 영상·게임 음성의 WER, VAD 분할의 영향, hotwords·prompt·큰 모델의 효과 (옵션만 준비) |
+
+### 테스트
+- `tests/test_benchmark.py` (Mock) 12개 통과
+- 전체 회귀 `pytest`: 234개 통과, 20개 건너뜀 (실제 모델·장치 테스트는 환경변수 미설정). `--reverse` 추가 후에는 벤치마크 테스트만 다시 실행
+- 실제 모델 벤치마크: 순차·`--realtime`·`--snr`·`--reverse`·`--temperature`·`--stt-threads` 실행. `--hotwords`·`--initial-prompt`·`--no-speech-threshold`·`--condition-on-previous-text`는 1회 실행 확인만 (효과 비교 안 함)
+
+### 미검증·다음 단계
+- 실제 영상·게임 음성 (정답 문장이 있는 녹음 필요). `sample.wav`는 정답 기록이 없어 WER에 사용하지 않음
+- 실제 장치 캡처와 함께 측정, 게임·영상 재생 중 부하, 전원·발열 상태의 영향
+- 최적화(재시도 제한, 스레드, VAD 무음 시간, 번역 모델·상용구 처리)는 적용하지 않음
