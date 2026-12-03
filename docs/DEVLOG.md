@@ -155,3 +155,63 @@ PYTHONPATH=src python -m gamelingua.audio.cli sample.wav --transcribe   # VAD + 
 | 실제 모델 테스트 | `pytest -m slow`, 실제 Silero VAD + base.en | ✅ 6개 통과, 종료 코드 0 (`GAMELINGUA_TEST_WORDS` 미설정: 인식 단어는 검사하지 않음) |
 | STT 인식 정확도 | `sample.wav` 전체 인식 | ⚠️ 결과 "2 Nm at A main rotate to P side" — 오인식으로 보임. VAD 분할 후에는 "2 Nm at A main" / "Locate to be safe." 정확도는 별도 과제 |
 
+## 2026-12-03 - DAY 2: 영어 → 한국어 로컬 번역 엔진
+
+브랜치 `feature/translation-engine`. 모델 비교와 선정 근거는 `DECISIONS.md` 18~20.
+
+> ⚠️ 사용 모델 NLLB-200은 **CC-BY-NC-4.0**: 비상업적 프로토타입 용도로만 사용한다.
+
+### 변경 내용
+- `translation/translator.py`: `Translator` — 모델 1회 로딩·재사용, 입력 검증(빈 문자열, 문자열 아님, 영문자 없음, 500자 초과)
+- `translation/backends.py`: 교체 가능한 백엔드, `NllbBackend` (CTranslate2 INT8, CPU 스레드 설정)
+- `translation/glossary.py`: 발로란트 용어를 번역 전에 쉬운 영어로 치환
+- `translation/errors.py`, `translation/cli.py`
+- `config.py`: `translation_*` 설정 추가 + 검증
+- 테스트: `test_translation.py` (Mock 35개), `test_translation_real.py` (실제 모델 11개)
+
+### 실행 방법 (PowerShell)
+```
+# 모델 다운로드 (최초 1회, 약 640MB, models/는 git 제외)
+.\.venv\Scripts\python.exe -c "from huggingface_hub import snapshot_download as d; d('JustFrederik/nllb-200-distilled-600M-ct2-int8', revision='302d78f00e6fdb50a1064059df7c392b735e9d05', local_dir='models/nllb-200-distilled-600M-ct2-int8')"
+$env:PYTHONPATH="src"
+.\.venv\Scripts\python.exe -m gamelingua.translation.cli "Spike down."
+.\.venv\Scripts\python.exe -m gamelingua.translation.cli --threads 2     # 대화형 (빈 줄로 종료)
+# 실제 모델 테스트
+$env:GAMELINGUA_TEST_MT_MODEL="models/nllb-200-distilled-600M-ct2-int8"
+.\.venv\Scripts\python.exe -m pytest -m slow
+```
+
+### 실제 번역 결과 (NLLB, beam 4)
+| 영어 | 용어 처리 끔 | 용어 처리 켬 (기본) |
+|---|---|---|
+| Two enemies at A main. | A 메인에서 두 명의 적 | A 메인에서 두 명의 적 |
+| Rotate to B site. | B 위치로 회전하세요. | B 구역으로 이동해 |
+| Spike down. | 스파이크 내려 | 폭탄이 떨어졌습니다. |
+| One enemy behind you. | 당신 뒤에 한 명의 적이 있습니다. | 당신 뒤에 한 명의 적이 있습니다. |
+| Save your weapon. | 무기를 저장해 | 총을 챙겨 |
+| Don't peek mid. | 중심을 쳐다보지 마 | 중앙을 보지 마 |
+| Jett is holding heaven. | 제트는 천국을 지키고 있습니다. | 제트는 상층을 지키고 있습니다. |
+| I'm low HP. | HP가 낮습니다. | HP가 낮습니다. |
+| Plant the spike. | 스파이크를 심어요. | 폭탄을 설치해 |
+| Let's rush B. | B를 서둘러 보자 | 빨리 B를 공격하자 |
+| Sage, heal me please. | Sage, 제발 치유해줘 | Sage, 제발 치유해줘 |
+| Enemy is lurking in B long. | 적은 B 롱에 숨어있다. | 적은 B 롱에 숨어있다. |
+
+### 검증 상태
+| 항목 | 방식 | 상태 |
+|---|---|---|
+| 일반 테스트 (기존 88 + 신규 35) | **Mock**, `pytest -m "not slow"` (Windows) | ✅ 123개 통과 |
+| 실제 모델 테스트 (기존 6 + 신규 11) | **실제 모델**, `pytest -m slow` | ✅ 17개 통과. 번역 테스트는 한국어 출력 여부만 검사, 품질은 위 표를 사람이 확인 |
+| CLI 단일 문장·대화형·모델 폴더 없음 | **실제 모델** | ✅ 확인 |
+| 모델 로딩 / 추론 시간 | CLI 로그 (i5-1135G7) | 참고값: 로딩 1.7~1.8초, 문장당 0.16~0.43초. 상세 벤치마크 아님 |
+| 스레드 1·2·4 비교, 메모리 사용량 | - | ⬜ 미측정 (보류) |
+| STT → 번역 연결, 실시간 캡처, 오버레이 | - | ⬜ 미구현 |
+
+### 남은 문제
+- 상업 배포 시 모델 교체 필요
+- "Sage" 등 일부 요원 이름이 영어로 남음, 말투(반말/존댓말)가 섞임
+- 용어 규칙이 적고 시험 문장에 맞춰져 있음 → 새 문장으로 평가 필요
+- STT 오인식(위 `sample.wav` 사례)은 번역 단계에서 복구되지 않음
+- 용어 규칙 오작동: 문장 맨 앞의 관사 "A"도 사이트로 인식함 ("A site for games." → "Area A for games.", 실행으로 확인, 미수정)
+- README.md에 번역 실행 방법과 NLLB 비상업적 라이선스 제한 추가 (섹션 10, 11)
+

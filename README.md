@@ -87,3 +87,35 @@ Planning Phase
 
 This project is currently under development.
 
+## 10. 실행 방법 (번역 엔진)
+
+Windows PowerShell, Python 3.11 기준입니다. 현재는 영어 문장을 입력하면 한국어로 번역하는 CLI만 제공하며,
+음성인식 연결과 오버레이는 아직 구현되지 않았습니다.
+
+```powershell
+# 가상환경 생성 및 패키지 설치 (최초 1회)
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-dev.txt
+
+# 번역 모델 다운로드 (최초 1회, 약 640MB, models/ 폴더는 Git에서 제외)
+.\.venv\Scripts\python.exe -c "from huggingface_hub import snapshot_download as d; d('JustFrederik/nllb-200-distilled-600M-ct2-int8', revision='302d78f00e6fdb50a1064059df7c392b735e9d05', local_dir='models/nllb-200-distilled-600M-ct2-int8')"
+
+# 번역 실행
+$env:PYTHONPATH="src"
+.\.venv\Scripts\python.exe -m gamelingua.translation.cli "Spike down."
+.\.venv\Scripts\python.exe -m gamelingua.translation.cli                 # 대화형 (빈 줄로 종료)
+
+# 테스트
+.\.venv\Scripts\python.exe -m pytest -m "not slow"                       # Mock 테스트
+$env:GAMELINGUA_TEST_MT_MODEL="models/nllb-200-distilled-600M-ct2-int8"
+.\.venv\Scripts\python.exe -m pytest -m slow                             # 실제 모델 테스트
+```
+
+주요 옵션: `--threads 2` (CPU 스레드 수), `--no-glossary` (발로란트 용어 처리 끄기), `--model-dir <폴더>`
+
+## 11. 라이선스 제한 (번역 모델)
+
+> ⚠️ 현재 번역 모델인 **NLLB-200 distilled 600M**은 **CC-BY-NC-4.0** 라이선스입니다.
+> **비상업적 프로토타입 용도로만** 사용할 수 있으며, 상업적 사용·판매에는 사용할 수 없습니다.
+> 상업 배포 전에는 반드시 다른 번역 모델로 교체해야 합니다. (선정 근거: `docs/DECISIONS.md` 18)
+
