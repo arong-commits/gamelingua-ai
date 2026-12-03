@@ -2,7 +2,8 @@
 faster-whisper>=1.0   # speech recognition (STT)
 av>=11,<17            # audio decoder used by faster-whisper; PyAV 19 breaks it (see docs/DEVLOG.md)
 # numpy and onnxruntime (Silero VAD) are installed together with faster-whisper.
+PyAudioWPatch==0.2.12.9; sys_platform == "win32"   # WASAPI loopback capture (see docs/DECISIONS.md 22)
 #
 # Planned (not installed yet):
 # PySide6          # overlay UI
-# (WASAPI capture, VAD, translation model: to be decided in docs/DECISIONS.md)
+# (VAD, translation model decisions: see docs/DECISIONS.md)
