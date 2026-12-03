@@ -97,3 +97,31 @@ def test_max_length_applies_in_stream():
     out = feed(seg, make_audio([(3.5, True), (1, False)]), 480)
     assert len(out) >= 3 and seg.stats.forced_splits >= 2
     assert all(u.duration <= 1.0 + 1e-6 for u in out)
+
+
+# min silence longer than the max length: silence alone can never end an utterance before a split
+SPLIT_CFG = Config(max_speech_seconds=1.0, vad_min_silence_ms=5000, vad_min_speech_ms=256, vad_pad_ms=96)
+
+
+def test_silent_rest_after_forced_split_is_not_emitted():
+    seg = StreamingSegmenter(SPLIT_CFG, EnergyClassifier())
+    out = feed(seg, make_audio([(1.5, True), (8, False)]), 480)
+    assert len(out) == 2 == seg.stats.forced_splits
+    assert all(np.abs(u.audio).max() > 0.1 for u in out)
+
+
+def test_short_rest_after_forced_split_is_flushed_without_loss():
+    audio = make_audio([(2.05, True)])  # 2 full windows + a rest shorter than min speech
+    seg = StreamingSegmenter(SPLIT_CFG, EnergyClassifier())
+    out = feed(seg, audio, 480)
+    assert [u.forced_split for u in out] == [True, True, False]
+    joined = np.concatenate([u.audio for u in out])
+    assert np.array_equal(joined[:len(audio)], audio)  # nothing lost, nothing repeated
+    assert len(joined) - len(audio) < FRAME_SAMPLES    # only the zero padding of the last frame
+
+
+def test_speech_after_long_silence_following_forced_split_is_found():
+    audio = make_audio([(1.5, True), (4, False), (0.5, True)])
+    out = feed(StreamingSegmenter(SPLIT_CFG, EnergyClassifier()), audio, 480)
+    assert len(out) == 3
+    assert 5.3 < out[-1].start_time <= 5.5 and out[-1].end_time >= 6.0

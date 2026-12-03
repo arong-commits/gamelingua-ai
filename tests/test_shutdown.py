@@ -56,13 +56,13 @@ def test_build_pipeline_uses_config_sizes():
 
 def test_main_exits_cleanly_when_stop_requested(tmp_path):
     """main() runs until Ctrl+C; here we emulate it with SIGINT from another thread."""
-    import os
     import signal
 
     cfg = tmp_path / "c.json"
     cfg.write_text(f'{{"log_dir": "{(tmp_path / "logs").as_posix()}"}}', encoding="utf-8")
     old = signal.getsignal(signal.SIGINT), signal.getsignal(signal.SIGTERM)
-    threading.Timer(0.5, lambda: os.kill(os.getpid(), signal.SIGINT)).start()
+    # raise_signal, not os.kill: on Windows os.kill(pid, SIGINT) terminates the whole process
+    threading.Timer(0.5, signal.raise_signal, args=(signal.SIGINT,)).start()
     try:
         assert main([str(cfg)]) == 0
     finally:  # main() replaces signal handlers; restore them for other tests

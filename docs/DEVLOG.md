@@ -130,3 +130,28 @@ PYTHONPATH=src python -m gamelingua.audio.cli sample.wav --transcribe   # VAD + 
 2. VAD 임계값·무음 시간 튜닝 (실제 게임 보이스챗 샘플 필요)
 3. 번역 모듈
 
+## 2026-12-03 - DAY 2: Windows 실제 모델 테스트 실패 수정
+
+환경: Windows 11, Python 3.11.9, i5-1135G7, faster-whisper base.en (CPU, int8), 입력은 Windows TTS 영어 음성 `sample.wav`(4.49초, 저장소 미포함)
+
+### 변경 내용
+- `audio/vad.py`: forced split 이후 한 구간(최대 길이) 전체에 음성이 없으면 내보내지 않고 대기 상태로 복귀
+- `tests/test_vad_real.py`: 최대 길이 테스트를 WAV 길이에 의존하지 않도록 수정 (음성을 8초 이상 반복 입력, 원본과 샘플 일치·중복 없음·음성 프레임 누락 없음 검사 추가)
+- `tests/test_vad_segmenter.py`: 회귀 테스트 3개 추가
+- `tests/test_shutdown.py`: SIGINT 전달 방식을 `signal.raise_signal`로 변경
+
+### 문제 해결 기록
+| 문제 | 원인 | 해결 |
+|---|---|---|
+| `test_real_vad_max_length_cuts_continuous_speech` 실패 (3개 이상 기대, 2개) | **음성 누락 아님.** 2초 제한은 62프레임(1.984초)이라 두 조각이 3.968초까지 담당. 남은 3.968~4.49초(17프레임)는 음성 확률 0.003 이하, 진폭 0인 무음이라 내보내지 않는 것이 정상. 테스트가 "WAV에 4초 넘게 음성이 있다"고 가정함 | 개수 기준(3개 이상)과 길이 제한은 유지하고, 입력을 반복해 전제를 보장. 누락 검사 추가 |
+| forced split 뒤 무음만 담긴 발화가 계속 생성됨 (분석 중 발견) | `vad_min_silence_ms`가 최대 발화 길이보다 크면 분할 때마다 무음 카운터가 초기화되어 발화가 끝나지 않음. 기본 설정(500ms / 10초)에서는 발생하지 않음 | 음성 프레임이 0개인 구간은 버리고 상태 초기화, 마지막 프레임은 pre-roll로 보관 |
+| Windows에서 일반 테스트가 중간에 종료 (종료 코드 2) | Windows의 `os.kill(pid, SIGINT)`는 시그널 전달이 아니라 프로세스 강제 종료 | `signal.raise_signal(SIGINT)` 사용 (같은 핸들러를 검증) |
+
+### 검증 상태
+| 항목 | 방식 | 상태 |
+|---|---|---|
+| 회귀 테스트 (수정 전) | 가짜 VAD | 3개 중 2개 실패 재현 (나머지 1개는 flush 동작 확인용) |
+| 일반 테스트 | `pytest -m "not slow"` (Windows) | ✅ 88개 통과, 종료 코드 0 |
+| 실제 모델 테스트 | `pytest -m slow`, 실제 Silero VAD + base.en | ✅ 6개 통과, 종료 코드 0 (`GAMELINGUA_TEST_WORDS` 미설정: 인식 단어는 검사하지 않음) |
+| STT 인식 정확도 | `sample.wav` 전체 인식 | ⚠️ 결과 "2 Nm at A main rotate to P side" — 오인식으로 보임. VAD 분할 후에는 "2 Nm at A main" / "Locate to be safe." 정확도는 별도 과제 |
+
