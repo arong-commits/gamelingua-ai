@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from gamelingua.config import Config, load_config
+from gamelingua.config import FALLBACK_TEMPERATURES, VALORANT_PROMPT, Config, load_config
 from gamelingua.stt import cli
 from gamelingua.stt.recognizer import (AudioFileError, ModelLoadError, Recognizer,
                                        TranscriptionError)
@@ -166,3 +166,54 @@ def test_cli_prints_text(tmp_path, monkeypatch, capsys):
                         lambda config: Recognizer(config, model_factory=lambda c: fake_model()))
     assert cli.main([str(wav), "--config", str(cfg), "--model", "tiny.en"]) == 0
     assert capsys.readouterr().out.strip() == "Hello world"
+
+
+def transcribe_kwargs(config, wav):
+    model = fake_model()
+    Recognizer(config, model_factory=lambda c: model).transcribe_file(wav)
+    return model.transcribe.call_args.kwargs
+
+
+def test_default_decoding_keeps_fallback_and_no_prompt(wav):
+    kwargs = transcribe_kwargs(load_config(), wav)
+    assert kwargs["temperature"] == list(FALLBACK_TEMPERATURES) and kwargs["beam_size"] == 1
+    assert "initial_prompt" not in kwargs
+
+
+def test_temperature_zero_is_opt_in(tmp_path, wav):
+    p = tmp_path / "c.json"
+    p.write_text('{"stt_temperature": [0.0]}', encoding="utf-8")
+    assert transcribe_kwargs(load_config(p), wav)["temperature"] == [0.0]
+
+
+def test_temperature_fallback_can_be_restored_from_json(tmp_path, wav):
+    p = tmp_path / "c.json"
+    p.write_text('{"stt_temperature": [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]}', encoding="utf-8")
+    config = load_config(p)
+    assert config.stt_temperature == FALLBACK_TEMPERATURES
+    assert transcribe_kwargs(config, wav)["temperature"] == list(FALLBACK_TEMPERATURES)
+
+
+def test_valorant_prompt_is_passed_only_when_enabled(tmp_path, wav):
+    p = tmp_path / "c.json"
+    p.write_text('{"stt_use_initial_prompt": true}', encoding="utf-8")
+    assert transcribe_kwargs(load_config(p), wav)["initial_prompt"] == VALORANT_PROMPT
+    off = Config(stt_use_initial_prompt=False, stt_initial_prompt="custom words")
+    assert "initial_prompt" not in transcribe_kwargs(off, wav)
+
+
+def test_custom_prompt_replaces_the_default(wav):
+    config = Config(stt_use_initial_prompt=True, stt_initial_prompt="custom words")
+    assert transcribe_kwargs(config, wav)["initial_prompt"] == "custom words"
+
+
+@pytest.mark.parametrize("bad", [
+    '{"stt_temperature": []}', '{"stt_temperature": 0}', '{"stt_temperature": [1.5]}',
+    '{"stt_temperature": [-0.1]}', '{"stt_temperature": ["0"]}', '{"stt_temperature": [true]}',
+    '{"stt_use_initial_prompt": "false"}', '{"stt_initial_prompt": null}',
+    '{"stt_use_initial_prompt": true, "stt_initial_prompt": " "}'])
+def test_invalid_decoding_settings_are_rejected(tmp_path, bad):
+    p = tmp_path / "c.json"
+    p.write_text(bad, encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_config(p)

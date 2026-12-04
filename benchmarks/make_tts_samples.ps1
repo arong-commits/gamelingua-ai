@@ -1,12 +1,14 @@
 # Create benchmark WAV files and manifest.json with the speech synthesizer built into Windows.
 # The sentences (and therefore the WER references) come from sentences.json.
 # TTS speech is clean and regular: results do NOT represent real game or video audio.
+# Other sentence sets: -SentencesFile negative_sentences.json -OutDir data/negative
+param([string]$SentencesFile = "sentences.json", [string]$OutDir = "data")
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Speech
 
-$data = Join-Path $PSScriptRoot "data"
+$data = Join-Path $PSScriptRoot $OutDir
 New-Item -ItemType Directory -Force $data | Out-Null
-$sentences = Get-Content (Join-Path $PSScriptRoot "sentences.json") -Raw -Encoding utf8 | ConvertFrom-Json
+$sentences = Get-Content (Join-Path $PSScriptRoot $SentencesFile) -Raw -Encoding utf8 | ConvertFrom-Json
 
 $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
 $english = $synth.GetInstalledVoices() | Where-Object { $_.Enabled -and $_.VoiceInfo.Culture.Name -like "en-*" } |
