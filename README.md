@@ -269,3 +269,30 @@ $env:PYTHONPATH="src"
 - 직접 녹음한 WAV는 manifest에 `wav`와 `reference`(들리는 영어 문장)를 적어 사용합니다.
 - 음성(`benchmarks/data/`)과 인식 문장이 담긴 결과(`benchmarks/results/`)는 git에서 제외합니다.
 - TTS 음성의 결과는 실제 게임·영상 음성을 대표하지 않습니다. 측정값과 원인 분석: `docs/DEVLOG.md`, 설계 근거: `docs/DECISIONS.md` 33
+
+## 18. STT 디코딩 설정
+
+기본값은 `base.en` INT8, CPU 스레드 자동, beam 1, **temperature fallback 켜짐(기존 동작)**, **initial prompt 꺼짐**입니다.
+temperature 0과 initial prompt는 선택 기능이며, 바꿀 항목만 JSON 파일에 적고 `--config`로 전달합니다.
+
+```json
+{
+  "stt_temperature": [0.0],
+  "stt_use_initial_prompt": true
+}
+```
+
+- `stt_temperature`: 앞에서부터 시도하는 값입니다. `[0.0]`은 재시도를 끕니다. 항목을 지우거나 `[0.0, 0.2, 0.4, 0.6, 0.8, 1.0]`을 적으면 **기본(fallback) 설정으로 복구**됩니다.
+- `stt_use_initial_prompt`: 발로란트 용어 목록(`stt_initial_prompt`, 직접 수정 가능)을 Whisper에 힌트로 줍니다. **실제 사람 음성에서 검증하지 않았습니다.**
+
+| TTS 8문장 × 5개 잡음 조건 (40발화) | WER | 용어 인식 | STT 평균 / P95 (초) | 음성이 아닌 입력 8개를 STT에 직접 입력 |
+|---|---|---|---|---|
+| fallback (기본) | 11.1% | 41/50 | 0.67 / 1.65 | 3개에서 짧은 환각("you") |
+| temperature 0 | 11.1% | 41/50 | 0.68 / 1.60 | 4개 ("Okay." 반복 환각 추가) |
+| temperature 0 + prompt | 5.6% | 46/50 | 0.66 / 1.60 | 3개, **게임 용어 등이 반복되는 환각** |
+
+- **Trade-off:** temperature 0은 어려운 음성에서 STT가 수 초까지 늘어나는 것을 막지만(역재생 진단: 최대 8.53초 → 2.35초), 반복 환각을 걸러내지 못합니다. 그래서 기본값으로 정하지 않았습니다.
+- 합성한 음성 아닌 입력 8개(무음·잡음·톤·충격음)는 실시간 처리 경로의 VAD에서 모두 차단됐습니다. **실제 게임 효과음과 실제 장치 캡처에서는 확인하지 않았습니다.**
+- 결과 필터(`no_speech_prob` 등)는 가능성만 확인했고 적용하지 않았습니다.
+- **한계:** Windows TTS 한 종류와 합성 잡음의 소규모 결과입니다. prompt에 평가 문장의 용어가 들어 있어 개선 폭이 낙관적일 수 있습니다. 측정 PC(i5-1135G7, 배터리 사용)는 속도가 약 3배까지 흔들려 지연시간은 같은 실행 안에서만 비교했습니다.
+- 재현: `$env:PYTHONPATH="src"` 후 `.\.venv\Scripts\python.exe benchmarks/stt_experiment.py compare` 또는 `hallucination` (비게임 문장 음성 생성: `benchmarks/make_tts_samples.ps1 -SentencesFile negative_sentences.json -OutDir data/negative`). 상세 결과: `docs/DEVLOG.md`

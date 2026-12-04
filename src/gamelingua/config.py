@@ -3,6 +3,15 @@ import json
 from dataclasses import dataclass, fields
 from pathlib import Path
 
+# faster-whisper's own default: retry with a higher temperature when a result looks bad.
+# Optional "stt_temperature": [0.0] in the JSON config turns retries off: bounded latency, but
+# repetition hallucinations are no longer rejected.
+FALLBACK_TEMPERATURES = (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)
+# Words the decoder is nudged towards when the prompt is enabled (effect on real speech unverified).
+VALORANT_PROMPT = ("Valorant voice chat callouts: spike, plant, defuse, rotate, flank, rush, peek, "
+                   "A site, B site, A main, mid, heaven, rifle, Vandal, Phantom, Operator, eco, "
+                   "round, enemies.")
+
 
 @dataclass(frozen=True)
 class Config:
@@ -41,6 +50,9 @@ class Config:
     stt_compute_type: str = "int8"  # "int8", "int8_float16", "float16", ...
     stt_beam_size: int = 1          # 1 = fastest (greedy search)
     stt_model_dir: str = "models"   # where downloaded models are cached (git-ignored)
+    stt_temperature: tuple = FALLBACK_TEMPERATURES  # tried in order; one value = no retries
+    stt_use_initial_prompt: bool = False            # opt-in: biases results towards the prompt
+    stt_initial_prompt: str = VALORANT_PROMPT
     # Translation (CTranslate2, CPU). The NLLB model is licensed for NON-COMMERCIAL use only.
     translation_backend: str = "nllb"
     translation_model_dir: str = "models/nllb-200-distilled-600M-ct2-int8"  # local folder
@@ -86,6 +98,17 @@ def validate_config(config: Config) -> None:
             raise ValueError(f"{name} must be >= 0")
     if config.stt_beam_size < 1:
         raise ValueError("stt_beam_size must be >= 1")
+    temperatures = config.stt_temperature
+    if (not isinstance(temperatures, (list, tuple)) or not temperatures
+            or any(isinstance(t, bool) or not isinstance(t, (int, float)) or not 0.0 <= t <= 1.0
+                   for t in temperatures)):
+        raise ValueError("stt_temperature must be a non-empty list of numbers between 0 and 1")
+    if not isinstance(config.stt_use_initial_prompt, bool):
+        raise ValueError("stt_use_initial_prompt must be true or false")
+    if not isinstance(config.stt_initial_prompt, str):
+        raise ValueError("stt_initial_prompt must be a string")
+    if config.stt_use_initial_prompt and not config.stt_initial_prompt.strip():
+        raise ValueError("stt_initial_prompt must not be empty when it is enabled")
     for name in ("translation_backend", "translation_model_dir", "translation_compute_type"):
         if not getattr(config, name).strip():
             raise ValueError(f"{name} must not be empty")
@@ -108,6 +131,8 @@ def load_config(path=None) -> Config:
         unknown = set(values) - known
         if unknown:
             raise ValueError(f"unknown config keys: {sorted(unknown)}")
+        if isinstance(values.get("stt_temperature"), list):   # JSON has no tuples
+            values["stt_temperature"] = tuple(values["stt_temperature"])
     config = Config(**values)
     validate_config(config)
     return config

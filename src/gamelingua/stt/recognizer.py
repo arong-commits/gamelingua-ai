@@ -48,6 +48,15 @@ def _default_model_factory(config: Config):
     )
 
 
+def transcribe_options(config: Config) -> dict:
+    """Keyword arguments for WhisperModel.transcribe() that come from the settings."""
+    options = {"language": config.source_language, "beam_size": config.stt_beam_size,
+               "temperature": list(config.stt_temperature)}
+    if config.stt_use_initial_prompt:
+        options["initial_prompt"] = config.stt_initial_prompt
+    return options
+
+
 class Recognizer:
     def __init__(self, config: Config, model_factory=None):
         """`model_factory(config)` builds the model. Tests pass a fake one (Mock)."""
@@ -84,9 +93,7 @@ class Recognizer:
         model = self.load_model()
         start = time.perf_counter()
         try:
-            segments, info = model.transcribe(
-                model_input, language=self.config.source_language,
-                beam_size=self.config.stt_beam_size)
+            segments, info = model.transcribe(model_input, **transcribe_options(self.config))
             # `segments` is a lazy generator: inference actually runs while we iterate.
             text = " ".join(seg.text.strip() for seg in segments).strip()
         except Exception as e:

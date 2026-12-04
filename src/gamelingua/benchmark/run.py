@@ -37,7 +37,7 @@ from gamelingua.benchmark.wer import word_errors
 from gamelingua.config import load_config
 from gamelingua.integration.live import ArrivalClock, SilenceGate
 from gamelingua.integration.stream import translate_stream
-from gamelingua.stt.recognizer import Recognizer, SttError
+from gamelingua.stt.recognizer import Recognizer, SttError, transcribe_options
 from gamelingua.translation.errors import TranslationError
 from gamelingua.translation.translator import Translator
 
@@ -288,7 +288,8 @@ def build_recognizer(config, stt_threads, overrides):
     # Effective options = library defaults, then what Recognizer passes, then the overrides.
     effective = {k: p.default for k, p in inspect.signature(original).parameters.items()
                  if p.default is not inspect.Parameter.empty}
-    effective.update(language=config.source_language, beam_size=config.stt_beam_size, **overrides)
+    effective.update(transcribe_options(config))
+    effective.update(overrides)
     if overrides:
         model.transcribe = lambda audio, **kw: original(audio, **{**kw, **overrides})
     return ProbedRecognizer(recognizer, probe), effective
