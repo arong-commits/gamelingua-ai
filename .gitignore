@@ -230,3 +230,6 @@ sample.wav
 # Benchmark audio and reports (may contain speech)
 benchmarks/data/
 benchmarks/results/
+
+# Claude Code local settings (per-user)
+.claude/settings.local.json
