@@ -315,3 +315,27 @@ temperature 0과 initial prompt는 선택 기능이며, 바꿀 항목만 JSON �
 - 용어·후처리 규칙은 문맥 신호가 있을 때만 일부 용어와 어미를 고치며, 신호 없는 짧은 콜아웃과 STT 오류는 해결하지 못합니다. 경량 LLM 기반 문맥 번역은 데스크톱 환경에서 별도로 검토할 예정입니다.
 - 근거 표와 실험 결과: `docs/TRANSLATION_COMPARE.md`, `docs/TRANSLATION_EVAL.md`, `docs/DEVLOG.md`, `docs/DECISIONS.md` 36~38
 - 검증 상태: 일반 테스트 307개, 실제 NLLB 모델 테스트 18개, 실제 장치(WASAPI → VAD → STT → MT → 오버레이) 테스트 2개를 실행해 통과했습니다. 발화 종료 → 출력 지연은 평균 약 1.35초로 **목표(1초 미만)에 미달**이며, 번역 품질도 목표에 미치지 못합니다.
+
+## 20. 보안: Gitleaks pre-commit hook
+
+커밋 전에 비밀정보(API Key, 토큰 등)가 들어갔는지 검사합니다. 노트북·데스크톱 모두 PC마다 1회 설정합니다.
+
+```powershell
+# 1. 설치 (PowerShell)
+winget install --id Gitleaks.Gitleaks -e --version 8.30.1
+# 2. 확인
+gitleaks version
+# 3. 터미널과 Claude Code를 재시작합니다 (PATH 반영)
+# 4. 저장소 루트에서 hook 활성화 (이 저장소에만 적용)
+git config core.hooksPath .githooks
+# 5. 확인 (.githooks 가 출력되어야 함)
+git config --get core.hooksPath
+# 선택: 전체 이력 검사 (값은 가려서 출력)
+gitleaks git --redact=100 --log-opts="--all --diff-merges=first-parent" .
+```
+
+- gitleaks가 없거나 검사가 실패하면 커밋이 차단됩니다.
+- 차단되면 해당 값을 코드에서 제거하고 환경변수나 `.env`(git 제외)로 옮깁니다. 오탐이면 사용자 승인 후에만 예외 처리합니다.
+- 한계: hook은 `git commit`으로 만드는 커밋만 검사합니다. 자동 merge, rebase, cherry-pick, `git am`, GitHub 웹 커밋은 검사하지 않으며(서버 측 push protection이 지원 패턴만 보완), `--no-verify` 등으로 우회할 수 있어 운영 규칙으로 금지합니다.
+- 정규식·엔트로피 기반이라 모든 비밀을 잡지 못합니다. 실제 `git commit` 경로, 한국어 경로, Linux/macOS에서의 동작은 [미검증]입니다.
+- 한계와 결정 근거: `docs/DECISIONS.md` 39, 검증 결과: `docs/DEVLOG.md` 2026-12-14 항목. 규칙: `CLAUDE.md` "인증 정보 보호"

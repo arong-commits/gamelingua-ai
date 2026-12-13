@@ -754,3 +754,58 @@ $env:PYTHONPATH="src"
 ### 남은 한계
 - 신호가 없는 짧은 콜아웃("Run it down", "That's a walk")과 STT 오류는 해결하지 못함. 사용자 평가에서 둘 다 부적합이 60%
 - 규칙의 신호 목록은 직접 고른 것이라 새 용어마다 갱신이 필요하고, 실제 게임 대화에서의 적합성은 미검증
+
+## 2026-12-14 - Security Hardening: Gitleaks pre-commit hook (`chore/security-hardening`)
+
+### 보안 감사 요약 (읽기 전용, 기존 git/gh 도구) [실측]
+- 범위: 모든 ref 34커밋, 로컬 브랜치 2개, 원격 브랜치 12개, 태그 0개. GitHub PR ref 14개는 모두 로컬 이력에 포함. 이력 내 경로 90개, 삭제 파일 0, 바이너리 0
+- 인증 정보: 14개 유형 정규식과 키워드로 검사해 현재·과거 모두 0건. 양성 대조 검사로 검색이 동작함을 확인했고 검사 오류는 0
+- 개인정보: 파일 내용에서 0건. 공개 저장소의 과거 커밋 작성자 메타데이터에 개인 이메일이 있음(이력 재작성은 하지 않음). 커밋 메시지·PR 본문의 이메일 탐지는 Co-Authored-By 봇 주소로 인한 오탐
+- `.gitignore` 미흡 항목: `.env` 변형, 인증 파일, 개인키·인증서, 음성 파일, `models/` 밖의 모델 가중치, 임시·백업, Hugging Face 인증 파일
+- GitHub 설정: 공개 저장소, secret scanning·push protection 활성, non-provider patterns·validity checks 비활성, 경고 0건
+- 사용자 후속 조치: GitHub 이메일 비공개, 로컬 Git에 noreply 이메일 적용, Gitleaks 8.30.1 설치(PowerShell·Git Bash에서 실행 확인)
+
+### Gitleaks 전체 이력 검사 [실측, 사용자 실행]
+- 명령: `gitleaks git --redact=100 --log-opts="--all --diff-merges=first-parent" .`
+- 결과: 34커밋(일반 20, 병합 14), 1.13 MB, 517ms, no leaks found, 종료 코드 0
+
+### 도입 내용
+- `.githooks/pre-commit`(POSIX sh): gitleaks가 없으면 설치 안내와 함께 차단(fail-closed) → 저장소 루트로 이동 → `gitleaks git --pre-commit --staged --redact=100 --exit-code 2 -v` 실행. 종료 코드 0은 통과, 2는 "비밀정보 탐지"로 차단, 그 외는 "검사 실패"로 차단. 절대경로 없음
+- `.gitattributes`: `.githooks/* text eol=lf`. `autocrlf` 환경에서 hook이 CRLF로 바뀌어 실행되지 않는 문제를 막음
+- `.gitignore` 보안 섹션: `.env` 변형(`.env.example`은 예외), 인증 파일(`tokenizer.json`은 잡지 않도록 좁게), 개인키·인증서, 음성 파일, `transcripts/`·`translations/`, 모델 가중치, 임시·백업, HF 인증, 보안 검사 산출물
+- 활성화: PC마다 저장소 로컬 범위로 1회 `git config core.hooksPath .githooks` (이 PC는 적용 완료). 절차는 README 20절
+- 문제 해결: gitleaks를 설치한 뒤 재시작 전 세션에서는 PATH가 반영되지 않아 gitleaks를 찾지 못했음. 터미널과 Claude Code를 재시작해야 함
+
+### 검증 결과 [실측, qa-engineer]
+격리된 일회용 저장소에서 `git hook run pre-commit`의 종료 코드로 판정했다. 실제 커밋은 만들지 않았다.
+
+| 항목 | 내용 | 결과 |
+|---|---|---|
+| T1 | 정상 파일(일반 코드 + `.gitignore`·hook·`.gitattributes` 사본) | 종료 코드 0, no leaks found, 통과 |
+| T2 | 무작위로 만든 가짜 GitHub 토큰 | hook 종료 코드 1, RuleID `github-pat` 탐지, "Secrets detected" 차단, 통과 |
+| T3 | 출력 마스킹 | 출력에 가짜 값 원문 0회, REDACTED 표기 확인, 통과 |
+| T4 | gitleaks 단독 실행 종료 코드 | 2, 통과 |
+| T5 | 검사 오류(존재하지 않는 설정 파일 지정) | 종료 코드 1, "scan failed" 차단, 통과 |
+| T6 | AWS 문서 예시 키(`...EXAMPLE`) | 종료 코드 0, 기본 allowlist로 탐지 안 됨. 통과가 아니라 한계로 기록 |
+| T7 | gitleaks 미설치(PATH에서 제외) | 종료 코드 1, "not found" 차단과 설치 안내, 통과 |
+
+- `.gitignore`: 정상 파일 12개(`.env.example`, 소스, 테스트, `tokenizer.json`, README 등)는 ignore되지 않음. 민감 경로 32개는 ignore됨. 추적 중인 파일 중 새 규칙에 걸리는 파일 0. `git diff --check` 통과
+
+### 한계와 미검증
+- [한계] 정규식 기반이라 모든 비밀을 잡지 못함. 기본 allowlist 때문에 AWS 문서 예시 키 같은 값은 탐지되지 않음(T6)
+- [한계] `--no-verify`로 hook을 우회할 수 있음. 기술적 차단이 아니라 `CLAUDE.md`의 운영 규칙으로 금지함
+- [한계] PC마다 gitleaks 설치와 `core.hooksPath` 설정을 수동으로 해야 함
+- [실측, 2026-12-14, 사용자가 Windows PowerShell 5.1에서 직접 실행, Gitleaks 8.30.1, 격리된 일회용 테스트 저장소에서 `git hook run pre-commit`] 정상 데이터: 종료 코드 0, 검사 시간 276ms. 가짜 GitHub 토큰: 종료 코드 1, 검사 시간 279ms, github-pat 탐지 1건, REDACTED 마스킹 정상. 테스트 staging 원복 및 테스트 폴더(`security-test/`) 삭제 완료, hook 실행 권한 100755 확인. 실제 `git commit` 경로는 아래 항목대로 [미검증]
+- [미검증] 다른 PC(노트북)에서의 적용
+- [미검증] 실제 `git commit` 경로와 한국어가 포함된 실제 경로에서의 동작(테스트는 `git hook run`으로 대체). 첫 실제 커밋 때 [실측]으로 갱신 예정
+- [한계] pre-commit hook은 `git commit`으로 만드는 커밋만 검사함. 충돌 없는 자동 merge(별도 `pre-merge-commit` hook 영역), rebase, cherry-pick, `git am`으로 들어오는 커밋과 GitHub 웹에서 만든 커밋은 검사하지 않음. 서버 측 GitHub push protection(활성)이 보완하지만 지원 패턴만 막음
+- [한계] `core.hooksPath` 변경·해제, hook 파일 수정 등으로도 우회 가능함. `CLAUDE.md`의 우회 금지 목록을 확대함(`-n`, `git -c core.hooksPath=...`, `.gitleaks.toml`, `GITLEAKS_CONFIG` 등). 설정·예외 변경은 사용자 승인 후에만 함
+- 보강: 저장소 루트 경로를 확인하지 못하면 커밋을 차단하도록 hook을 보강함. [실측, 2026-12-14, qa-engineer 재검증, 격리된 일회용 저장소에서 `git hook run pre-commit` 종료 코드로 판정, 실제 커밋 없음] 루트를 찾을 수 없게 만든 상태에서 종료 코드 1, "Cannot resolve repository root" 메시지로 차단됨
+- Linux/macOS: hook 파일의 실행 권한을 Git 인덱스에 100755로 기록 완료(`git add --chmod=+x`). 다른 OS에서의 실제 동작은 계속 [미검증]
+- [실측] 수정 후 재검증 요약(같은 조건): 정상 데이터 0(통과), 가짜 GitHub 토큰 1(github-pat 탐지·차단, 출력에 원문 0회·REDACTED 표기), 검사 오류 1(scan failed), gitleaks 미설치 1(not found·설치 안내), 루트 확인 실패 1. 모두 기대와 일치
+- [실측] 테스트 산출물 폴더 `security-test/`는 `.gitignore` 규칙으로 제외되며 추적·미추적 대상 0건(실제 인덱스 기준 `git check-ignore`, `git ls-files`)
+- 운영 메모: 명령 출력 축약 도구(RTK)의 명령 변환으로 보조 확인 명령(grep/cat) 일부가 거부되어 공식 복구 경로(`rtk bypass`)로 재실행함. 보안 검사 결과 자체는 영향받지 않았으며 보안 검사 우회가 아님
+- 과거 커밋 작성자 메타데이터의 개인 이메일은 이력 재작성을 하지 않아 그대로 남아 있음
+
+### 결정
+- DECISIONS 39
