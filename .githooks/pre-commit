@@ -1,0 +1,29 @@
+#!/bin/sh
+# Block commits that contain secrets (fail-closed: no gitleaks = no commit).
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+  {
+    echo "ERROR: gitleaks not found. Commit blocked."
+    echo "Install:  winget install --id Gitleaks.Gitleaks -e --version 8.30.1"
+    echo "Then restart your terminal. See the security section in README.md."
+  } >&2
+  exit 1
+fi
+
+# Run from the repository root (fail closed if it cannot be resolved)
+root=$(git rev-parse --show-toplevel 2>/dev/null)
+if [ -z "$root" ] || ! cd "$root"; then
+  echo "ERROR: Cannot resolve repository root. Commit blocked." >&2
+  exit 1
+fi
+
+# Scan staged changes only; secrets are fully redacted in the output
+gitleaks git --pre-commit --staged --redact=100 --exit-code 2 -v
+code=$?
+
+case "$code" in
+  0) exit 0 ;;
+  2) echo "ERROR: Secrets detected in staged changes. Commit blocked." >&2 ;;
+  *) echo "ERROR: Gitleaks scan failed (exit code $code). Commit blocked." >&2 ;;
+esac
+exit 1

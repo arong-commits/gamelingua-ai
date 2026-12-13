@@ -44,6 +44,18 @@
 - **언어**: 설명·문서는 한국어, 코드 변수명·함수명·커밋 메시지는 영어로 작성한다.
 - **커밋 메시지**: Conventional Commits 형식을 따른다. (예: `feat: add WASAPI loopback capture`, `fix: ...`, `docs: ...`, `test: ...`)
 
+### 인증 정보 보호
+
+- 비밀값(API Key, 토큰, 비밀번호, 개인키)은 코드·문서·로그·커밋·PR·이슈·대화에 원문으로 쓰지 않는다. 환경변수나 `.env`(git 제외)로만 관리한다.
+- 커밋 전에 Gitleaks pre-commit hook을 반드시 통과한다. 어떤 방법으로도 hook이나 검사를 끄거나 우회하지 않는다. 예: `git commit --no-verify`/`-n`, `core.hooksPath` 변경·해제(`git -c core.hooksPath=...` 포함), hook 파일 수정·삭제, `#gitleaks:allow`, `.gitleaksignore`, `.gitleaks.toml` 생성·수정, `GITLEAKS_CONFIG`·`GITLEAKS_CONFIG_TOML` 환경변수 지정.
+- Gitleaks 설정(`.gitleaks.toml`)이나 오탐 예외의 추가·수정은 사용자 승인 후에만 한다.
+- 명령 출력 축약 도구(RTK)의 명령 변환 때문에 검사 명령이 깨지거나 거부되면 이를 "검사 오류"로 보고하며, 통과로 간주하지 않는다. (보안 검사 우회와 구분한다.)
+- 보안 검사 결과는 파일명, 줄 번호, 커밋 ID, 탐지 유형만 보고한다. 값은 `--redact=100`으로 가린다.
+- 발견한 인증 정보를 외부 서비스에 보내 유효성을 확인하지 않는다.
+- 비밀값이 커밋되거나 push되면 즉시 작업을 멈추고 사용자에게 보고한다. 키 폐기·재발급을 우선하고, 이력 재작성은 사용자 승인 후에만 한다.
+- 커밋 작성자 이메일은 GitHub noreply 주소를 사용한다.
+- 음성 녹음, 음성인식·번역 기록, 모델 파일은 커밋하지 않는다.
+
 ## 4. 개발자 수준과 설명 방식
 
 - 소프트웨어학과 3학년, Python 기초 문법 이해, AI 기본 이론 이해, GitHub 초보자.

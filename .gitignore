@@ -233,3 +233,74 @@ benchmarks/results/
 
 # Claude Code local settings (per-user)
 .claude/settings.local.json
+
+# --- Security hardening ---
+# Env files (keep the example template)
+.env.*
+*.env
+!.env.example
+
+# Credentials
+credentials*.json
+secrets*.json
+client_secret*.json
+token.json
+tokens.json
+*_token.json
+*-token.json
+service-account*.json
+
+# Private keys and certificates
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa*
+id_ed25519*
+id_ecdsa*
+
+# User voice recordings
+*.wav
+*.mp3
+*.flac
+*.m4a
+*.ogg
+*.opus
+*.aac
+*.webm
+recordings/
+
+# Transcripts and translation records
+transcripts/
+translations/
+*.transcript.txt
+*.transcript.json
+
+# Model weights (models/ is already ignored)
+*.safetensors
+*.onnx
+*.pt
+*.pth
+*.ckpt
+*.gguf
+model.bin
+pytorch_model.bin
+
+# Temp and backup files
+*.tmp
+*.temp
+*.bak
+*.swp
+*~
+*.orig
+
+# Hugging Face auth
+.huggingface/
+**/huggingface/token
+
+# Security scan outputs
+security-reports/
+security-test/
+gitleaks-report*.json

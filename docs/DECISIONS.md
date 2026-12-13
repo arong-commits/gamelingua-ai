@@ -260,6 +260,13 @@
 - 이유(실측): 같은 105문장·beam 4·int8·4스레드에서 OPUS 평균 0.09~0.10초 / P95 0.16~0.23초, NLLB 평균 0.39~0.46초 / P95 0.80~1.05초(실행마다 흔들림). 메모리는 OPUS 263MB(최대 427MB), NLLB 734MB(최대 1041MB). 디스크는 212MB 대 약 600MB. 품질은 자동 지표로 우열이 없고 사람 평가에서도 60%가 둘 다 부적합이라, 지연·메모리 이득만으로 기본 모델을 바꾸지 않음. OPUS-MT는 호환 라이선스(CC-BY-4.0)와 경량성 때문에 후보로 남김
 - 트레이드오프: OPUS는 요원 이름을 한글로 바꿔 넣으면 이름을 빼먹음(전처리를 모델별로 달리해야 함). 공식 토크나이저(`vocab.json`)가 소스 문장에 `<unk>`를 만들어 `source.spm` id를 직접 써야 함(추정: 저장소 파일 불일치). 출력은 "~십시오" 문체와 띄어쓰기 오류가 NLLB보다 많음. 추가 의존성(`sentencepiece`, 변환 시 torch)이 필요
 
+### 39. Gitleaks pre-commit hook (저장소 관리 `.githooks`, fail-closed) (2026-12-14)
+- 문제: 공개 저장소에 비밀정보·개인정보가 커밋되는 것을 커밋 전에 막을 장치가 없음
+- 선택: Gitleaks(MIT, 단일 실행 파일) + 저장소에서 관리하는 Git 기본 hook(`.githooks/pre-commit`, `git config core.hooksPath .githooks`). gitleaks가 없거나 검사가 실패하면 커밋을 차단(fail-closed)
+- 대안: pre-commit 프레임워크(pip 추가 의존성, gitleaks hook은 Go 빌드가 필요할 수 있음), GitHub Action `gitleaks-action`(공식 저장소 gitleaks/gitleaks-action README 기준: 개인 계정 저장소는 라이선스 키 불필요, 조직 계정 저장소는 `GITLEAKS_LICENSE` 키 필요(gitleaks.io에서 무료 발급). v2부터 Action 자체 라이선스가 MIT가 아닌 별도 라이선스로 바뀌었고 상업 이용 조건은 [미검증]. CI 신규 구축 필요), GitHub push protection 단독(서버 측이라 로컬 커밋 이력에는 이미 남음)
+- 이유: 추가 패키지 없음, 노트북·데스크톱에 동일 적용, hook을 저장소에서 버전 관리
+- 트레이드오프: PC마다 gitleaks 설치와 `core.hooksPath` 설정을 수동으로 1회 해야 함. `--no-verify`, `core.hooksPath` 변경 등으로 로컬에서 우회 가능(운영 규칙으로 금지, `CLAUDE.md` 참고). pre-commit hook은 `git commit`으로 만드는 커밋만 검사하므로 자동 merge(`pre-merge-commit` hook 영역), rebase, cherry-pick, `git am`, GitHub 웹 커밋은 검사하지 않음(서버 측 push protection이 보완하나 지원 패턴만 막음). 정규식·엔트로피 기반이라 모든 비밀을 잡지 못하며, AWS 문서 예시 키처럼 기본 allowlist로 제외되는 값이 있음. Linux/macOS는 실행 권한을 Git 인덱스에 100755로 기록 완료했으나 실제 동작은 [미검증]. 실제 `git commit`·한국어 경로 동작도 [미검증]
+
 ### 미정 (측정·비교 후 기록 예정)
 - 상업 배포용 번역 모델 (M2M100 등, `sentencepiece` 추가 여부). 프로토타입용 모델은 결정 18에서 선정 완료
 - VAD 임계값·무음 시간 최종값 (실제 게임 음성 샘플로 튜닝)
