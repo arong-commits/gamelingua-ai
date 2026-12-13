@@ -1,0 +1,490 @@
+[
+ {
+  "id": "h1",
+  "cat": "game",
+  "en": "Enemy spike carrier is going B.",
+  "must": [
+   [
+    "스파이크",
+    "폭탄"
+   ],
+   [
+    "B"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "h2",
+  "cat": "game",
+  "en": "Hold A long, I will smoke the entrance.",
+  "must": [
+   [
+    "A"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "h3",
+  "cat": "game",
+  "en": "Sova has his ult, so don't push mid.",
+  "must": [
+   [
+    "궁극기",
+    "궁",
+    "얼트",
+    "울트"
+   ],
+   [
+    "소바"
+   ]
+  ],
+  "forbid": [
+   "자궁"
+  ],
+  "neg": true
+ },
+ {
+  "id": "h4",
+  "cat": "game",
+  "en": "Two on B site, one is low.",
+  "must": [
+   [
+    "2",
+    "두"
+   ],
+   [
+    "B"
+   ],
+   [
+    "체력",
+    "피"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "h5",
+  "cat": "game",
+  "en": "Cypher put a camera on heaven.",
+  "must": [
+   [
+    "사이퍼"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "h6",
+  "cat": "time",
+  "en": "We have to save next round, nobody has a rifle.",
+  "must": [
+   [
+    "다음"
+   ]
+  ],
+  "forbid": [
+   "이번"
+  ],
+  "neg": false
+ },
+ {
+  "id": "h7",
+  "cat": "game",
+  "en": "Don't defuse yet, wait for my flash.",
+  "must": [],
+  "forbid": [],
+  "neg": true
+ },
+ {
+  "id": "h8",
+  "cat": "game",
+  "en": "Raze is flanking through hell.",
+  "must": [
+   [
+    "레이즈"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "h9",
+  "cat": "game",
+  "en": "They rush A every round, stack A.",
+  "must": [
+   [
+    "A"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "h10",
+  "cat": "game",
+  "en": "No enemies at A.",
+  "must": [
+   [
+    "A"
+   ]
+  ],
+  "forbid": [],
+  "neg": true
+ },
+ {
+  "id": "h11",
+  "cat": "game",
+  "en": "Do not plant the spike yet.",
+  "must": [
+   [
+    "스파이크",
+    "폭탄"
+   ]
+  ],
+  "forbid": [],
+  "neg": true
+ },
+ {
+  "id": "h12",
+  "cat": "time",
+  "en": "Save next round and buy a rifle after that.",
+  "must": [
+   [
+    "다음"
+   ]
+  ],
+  "forbid": [
+   "이번"
+  ],
+  "neg": false
+ },
+ {
+  "id": "k1",
+  "cat": "plant",
+  "en": "I plant flowers in the garden every spring.",
+  "must": [
+   [
+    "꽃"
+   ],
+   [
+    "봄"
+   ]
+  ],
+  "forbid": [
+   "스파이크",
+   "폭탄"
+  ],
+  "neg": false
+ },
+ {
+  "id": "k2",
+  "cat": "plant",
+  "en": "The plant needs water and sunlight.",
+  "must": [
+   [
+    "식물"
+   ]
+  ],
+  "forbid": [
+   "폭탄"
+  ],
+  "neg": false
+ },
+ {
+  "id": "k3",
+  "cat": "plant",
+  "en": "We plant a spike of lavender near the fence.",
+  "must": [
+   [
+    "라벤더"
+   ]
+  ],
+  "forbid": [
+   "폭탄",
+   "스파이크"
+  ],
+  "neg": false
+ },
+ {
+  "id": "k4",
+  "cat": "plant",
+  "en": "She will plant the trees next week.",
+  "must": [
+   [
+    "나무"
+   ],
+   [
+    "다음",
+    "내주"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "k5",
+  "cat": "plant",
+  "en": "Plant the spike on the roof to hold the vine.",
+  "must": [],
+  "forbid": [
+   "폭탄",
+   "스파이크"
+  ],
+  "neg": false
+ },
+ {
+  "id": "k6",
+  "cat": "plant",
+  "en": "The enemy plant is hiding a spike in the garden.",
+  "must": [],
+  "forbid": [
+   "폭탄",
+   "스파이크"
+  ],
+  "neg": false
+ },
+ {
+  "id": "n1",
+  "cat": "general",
+  "en": "The save button is on the top right.",
+  "must": [
+   [
+    "저장"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "n2",
+  "cat": "general",
+  "en": "We should save next month for a vacation.",
+  "must": [
+   [
+    "다음"
+   ]
+  ],
+  "forbid": [
+   "구하"
+  ],
+  "neg": false
+ },
+ {
+  "id": "n3",
+  "cat": "general",
+  "en": "Please rotate the screen to landscape.",
+  "must": [
+   [
+    "화면"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "n4",
+  "cat": "general",
+  "en": "He took a peek at the gift.",
+  "must": [
+   [
+    "선물"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "n5",
+  "cat": "general",
+  "en": "My ultimate frisbee team won the finals.",
+  "must": [
+   [
+    "결승"
+   ]
+  ],
+  "forbid": [
+   "궁극기"
+  ],
+  "neg": false
+ },
+ {
+  "id": "n6",
+  "cat": "general",
+  "en": "The enemy was low on food.",
+  "must": [
+   [
+    "식량",
+    "음식",
+    "먹"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "n7",
+  "cat": "general",
+  "en": "The site map shows two exits.",
+  "must": [
+   [
+    "지도"
+   ],
+   [
+    "2",
+    "두"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "n8",
+  "cat": "general",
+  "en": "A spike of fear hit me.",
+  "must": [],
+  "forbid": [
+   "폭탄",
+   "스파이크"
+  ],
+  "neg": false
+ },
+ {
+  "id": "n9",
+  "cat": "general",
+  "en": "I don't think they have a good plan.",
+  "must": [
+   [
+    "계획"
+   ]
+  ],
+  "forbid": [],
+  "neg": true
+ },
+ {
+  "id": "n10",
+  "cat": "general",
+  "en": "See you in the mid of the afternoon.",
+  "must": [
+   [
+    "오후"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "i1",
+  "cat": "repeat",
+  "en": "One enemy at A, one enemy at A short, and one enemy at A main.",
+  "must": [
+   [
+    "A"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "i2",
+  "cat": "repeat",
+  "en": "Two at A, two at B.",
+  "must": [
+   [
+    "2",
+    "두"
+   ],
+   [
+    "A"
+   ],
+   [
+    "B"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "i3",
+  "cat": "repeat",
+  "en": "Go A, go A, go B.",
+  "must": [
+   [
+    "A"
+   ],
+   [
+    "B"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "i4",
+  "cat": "repeat",
+  "en": "Smoke A, then smoke B, then smoke C.",
+  "must": [
+   [
+    "A"
+   ],
+   [
+    "B"
+   ],
+   [
+    "C"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "i5",
+  "cat": "repeat",
+  "en": "He said no, no, no, I won't go.",
+  "must": [],
+  "forbid": [],
+  "neg": true
+ },
+ {
+  "id": "i6",
+  "cat": "repeat",
+  "en": "We lost, we lost, we lost everything and we lost our team too.",
+  "must": [
+   [
+    "팀"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "i7",
+  "cat": "repeat",
+  "en": "One shot. One shot. He is low.",
+  "must": [
+   [
+    "체력",
+    "피"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "i8",
+  "cat": "repeat",
+  "en": "Check mid, check mid again, then check heaven.",
+  "must": [
+   [
+    "중"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ }
+]

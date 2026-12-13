@@ -1,0 +1,595 @@
+[
+ {
+  "id": "v1",
+  "cat": "game",
+  "en": "Plant the spike at B site.",
+  "must": [
+   [
+    "스파이크",
+    "폭탄"
+   ],
+   [
+    "B"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "v2",
+  "cat": "game",
+  "en": "Don't peek heaven, Jett is there.",
+  "must": [
+   [
+    "헤븐",
+    "천국",
+    "위층",
+    "상층",
+    "2층",
+    "윗층"
+   ],
+   [
+    "제트",
+    "Jett"
+   ]
+  ],
+  "forbid": [],
+  "neg": true
+ },
+ {
+  "id": "v3",
+  "cat": "game",
+  "en": "Three enemies at C long.",
+  "must": [
+   [
+    "3",
+    "세",
+    "셋"
+   ],
+   [
+    "C"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "v4",
+  "cat": "game",
+  "en": "Don't rotate yet, wait for the ult.",
+  "must": [
+   [
+    "궁극기",
+    "궁"
+   ]
+  ],
+  "forbid": [
+   "자궁"
+  ],
+  "neg": true
+ },
+ {
+  "id": "v5",
+  "cat": "game",
+  "en": "Defuse it, he is still alive!",
+  "must": [
+   [
+    "해체",
+    "디퓨즈",
+    "해제"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "v6",
+  "cat": "game",
+  "en": "Save your gun, we are going to eco this round.",
+  "must": [],
+  "forbid": [
+   "구하",
+   "절약"
+  ],
+  "neg": false
+ },
+ {
+  "id": "v7",
+  "cat": "game",
+  "en": "Our comms are bad, I can't hear you.",
+  "must": [
+   [
+    "음성",
+    "보이스",
+    "채팅",
+    "통신"
+   ]
+  ],
+  "forbid": [],
+  "neg": true
+ },
+ {
+  "id": "v8",
+  "cat": "game",
+  "en": "One enemy is low on A short.",
+  "must": [
+   [
+    "1",
+    "한",
+    "하나"
+   ],
+   [
+    "A"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "v9",
+  "cat": "game",
+  "en": "He's low, one shot.",
+  "must": [
+   [
+    "피",
+    "체력",
+    "HP"
+   ]
+  ],
+  "forbid": [
+   "낮은 곳"
+  ],
+  "neg": false
+ },
+ {
+  "id": "v10",
+  "cat": "game",
+  "en": "Don't rush B, they have two on site.",
+  "must": [
+   [
+    "B"
+   ],
+   [
+    "2",
+    "두",
+    "둘"
+   ]
+  ],
+  "forbid": [],
+  "neg": true
+ },
+ {
+  "id": "v11",
+  "cat": "game",
+  "en": "Spike planted, hold your angles.",
+  "must": [
+   [
+    "스파이크",
+    "폭탄"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "v12",
+  "cat": "game",
+  "en": "Peek mid together with Reyna.",
+  "must": [
+   [
+    "미드",
+    "중앙",
+    "중간"
+   ],
+   [
+    "레이나",
+    "Reyna"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "v13",
+  "cat": "game",
+  "en": "Where is the spike carrier?",
+  "must": [
+   [
+    "스파이크",
+    "폭탄"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "v14",
+  "cat": "game",
+  "en": "Use your ult on A site now.",
+  "must": [
+   [
+    "궁극기",
+    "궁"
+   ],
+   [
+    "A"
+   ]
+  ],
+  "forbid": [
+   "자궁"
+  ],
+  "neg": false
+ },
+ {
+  "id": "v15",
+  "cat": "game",
+  "en": "Nobody is on B site.",
+  "must": [
+   [
+    "B"
+   ]
+  ],
+  "forbid": [],
+  "neg": true
+ },
+ {
+  "id": "v16",
+  "cat": "game",
+  "en": "Never peek mid alone.",
+  "must": [
+   [
+    "미드",
+    "중앙",
+    "중간"
+   ]
+  ],
+  "forbid": [],
+  "neg": true
+ },
+ {
+  "id": "v17",
+  "cat": "game",
+  "en": "We can't rotate to A, they have two there.",
+  "must": [
+   [
+    "A"
+   ],
+   [
+    "2",
+    "두",
+    "둘"
+   ]
+  ],
+  "forbid": [],
+  "neg": true
+ },
+ {
+  "id": "v18",
+  "cat": "game",
+  "en": "Don't use your ult now.",
+  "must": [
+   [
+    "궁극기",
+    "궁"
+   ]
+  ],
+  "forbid": [
+   "자궁"
+  ],
+  "neg": true
+ },
+ {
+  "id": "g1",
+  "cat": "general",
+  "en": "Please don't tell him about the surprise party.",
+  "must": [
+   [
+    "서프라이즈",
+    "깜짝"
+   ]
+  ],
+  "forbid": [],
+  "neg": true
+ },
+ {
+  "id": "g2",
+  "cat": "general",
+  "en": "I can't believe it's already Friday.",
+  "must": [
+   [
+    "금요일"
+   ]
+  ],
+  "forbid": [],
+  "neg": true
+ },
+ {
+  "id": "g3",
+  "cat": "general",
+  "en": "She has two dogs and three cats.",
+  "must": [
+   [
+    "2",
+    "두"
+   ],
+   [
+    "3",
+    "세"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "g4",
+  "cat": "general",
+  "en": "Could you pass me the salt, please?",
+  "must": [
+   [
+    "소금"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "g5",
+  "cat": "general",
+  "en": "We never go there on weekends.",
+  "must": [
+   [
+    "주말"
+   ]
+  ],
+  "forbid": [],
+  "neg": true
+ },
+ {
+  "id": "g6",
+  "cat": "general",
+  "en": "The spike in sales surprised everyone.",
+  "must": [],
+  "forbid": [
+   "폭탄",
+   "스파이크"
+  ],
+  "neg": false
+ },
+ {
+  "id": "g7",
+  "cat": "general",
+  "en": "I need to peek at the cake in the oven.",
+  "must": [
+   [
+    "케이크"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "g8",
+  "cat": "general",
+  "en": "The site is down for maintenance.",
+  "must": [
+   [
+    "사이트",
+    "서버",
+    "웹"
+   ]
+  ],
+  "forbid": [
+   "폭탄"
+  ],
+  "neg": false
+ },
+ {
+  "id": "g9",
+  "cat": "general",
+  "en": "Let's save some money for the trip.",
+  "must": [
+   [
+    "돈"
+   ],
+   [
+    "여행"
+   ]
+  ],
+  "forbid": [
+   "구하"
+  ],
+  "neg": false
+ },
+ {
+  "id": "g10",
+  "cat": "general",
+  "en": "My ultimate goal is to become a doctor.",
+  "must": [
+   [
+    "의사"
+   ]
+  ],
+  "forbid": [
+   "궁극기"
+  ],
+  "neg": false
+ },
+ {
+  "id": "g11",
+  "cat": "general",
+  "en": "He didn't plant any trees last year.",
+  "must": [
+   [
+    "나무"
+   ]
+  ],
+  "forbid": [],
+  "neg": true
+ },
+ {
+  "id": "g12",
+  "cat": "general",
+  "en": "Don't rush me, I'm still deciding.",
+  "must": [],
+  "forbid": [],
+  "neg": true
+ },
+ {
+  "id": "p1",
+  "cat": "polysemy",
+  "en": "The mid-season sale starts on Friday.",
+  "must": [
+   [
+    "세일",
+    "할인"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "p2",
+  "cat": "polysemy",
+  "en": "Is this site safe for kids?",
+  "must": [
+   [
+    "사이트",
+    "웹",
+    "곳"
+   ]
+  ],
+  "forbid": [
+   "폭탄"
+  ],
+  "neg": false
+ },
+ {
+  "id": "p3",
+  "cat": "polysemy",
+  "en": "We should rotate the tires every six months.",
+  "must": [
+   [
+    "타이어"
+   ],
+   [
+    "6",
+    "여섯",
+    "육"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "p4",
+  "cat": "polysemy",
+  "en": "That's a walk in the park.",
+  "must": [
+   [
+    "식은 죽",
+    "쉬운",
+    "공원"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "p5",
+  "cat": "polysemy",
+  "en": "The enemy of my enemy is my friend.",
+  "must": [
+   [
+    "적"
+   ],
+   [
+    "친구"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "p6",
+  "cat": "polysemy",
+  "en": "I'm low on money this month.",
+  "must": [
+   [
+    "돈"
+   ]
+  ],
+  "forbid": [
+   "체력"
+  ],
+  "neg": false
+ },
+ {
+  "id": "r1",
+  "cat": "repeat",
+  "en": "Go go go go go go, push push push push, we need to rotate rotate rotate now!",
+  "must": [],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "r2",
+  "cat": "repeat",
+  "en": "And then he said that we should go to A and then he said that we should go to B and then he said that we should go back to A again.",
+  "must": [
+   [
+    "A"
+   ],
+   [
+    "B"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "r3",
+  "cat": "repeat",
+  "en": "The enemy is at A, the enemy is at B, the enemy is at C, the enemy is at mid, the enemy is everywhere and we cannot hold any site.",
+  "must": [
+   [
+    "A"
+   ],
+   [
+    "B"
+   ],
+   [
+    "C"
+   ]
+  ],
+  "forbid": [],
+  "neg": false
+ },
+ {
+  "id": "r4",
+  "cat": "repeat",
+  "en": "I think the problem is that we don't communicate and we don't use our abilities and we don't plan our rounds and we don't trust each other and we don't listen to each other.",
+  "must": [],
+  "forbid": [],
+  "neg": true
+ },
+ {
+  "id": "r5",
+  "cat": "repeat",
+  "en": "Okay so listen, two of them are at A main, one is at heaven, and the spike carrier is probably going to rush B with the other two, so don't leave the site until we hear the footsteps.",
+  "must": [
+   [
+    "A"
+   ],
+   [
+    "B"
+   ],
+   [
+    "2",
+    "두",
+    "둘"
+   ]
+  ],
+  "forbid": [],
+  "neg": true
+ }
+]

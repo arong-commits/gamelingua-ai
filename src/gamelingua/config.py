@@ -60,7 +60,10 @@ class Config:
     translation_cpu_threads: int = 4   # physical cores of the development PC
     translation_beam_size: int = 4     # better wording than 1 in our samples, but slower
     translation_max_input_chars: int = 500
-    translation_use_glossary: bool = True  # rewrite Valorant jargon before translating
+    translation_use_glossary: bool = True  # master switch for term pre/post-processing
+    translation_game_mode: bool = True     # context-aware Valorant terms (only when the sentence has a game signal)
+    translation_repetition_penalty: float = 1.0   # 1.0 = off (see docs/DECISIONS.md 37)
+    translation_no_repeat_ngram_size: int = 0     # 0 = off
     # Shutdown / logging
     join_timeout_seconds: float = 2.0
     log_dir: str = "logs"
@@ -115,6 +118,13 @@ def validate_config(config: Config) -> None:
     for name in ("translation_cpu_threads", "translation_beam_size", "translation_max_input_chars"):
         if getattr(config, name) < 1:
             raise ValueError(f"{name} must be >= 1")
+    for name in ("translation_use_glossary", "translation_game_mode"):
+        if not isinstance(getattr(config, name), bool):
+            raise ValueError(f"{name} must be true or false")
+    if config.translation_repetition_penalty < 1.0:
+        raise ValueError("translation_repetition_penalty must be >= 1.0")
+    if config.translation_no_repeat_ngram_size < 0:
+        raise ValueError("translation_no_repeat_ngram_size must be >= 0")
     for name in ("sample_rate", "chunk_ms", "max_speech_seconds",
                  "subtitle_seconds", "join_timeout_seconds"):
         if getattr(config, name) <= 0:
