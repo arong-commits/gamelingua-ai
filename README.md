@@ -296,3 +296,22 @@ temperature 0과 initial prompt는 선택 기능이며, 바꿀 항목만 JSON �
 - 결과 필터(`no_speech_prob` 등)는 가능성만 확인했고 적용하지 않았습니다.
 - **한계:** Windows TTS 한 종류와 합성 잡음의 소규모 결과입니다. prompt에 평가 문장의 용어가 들어 있어 개선 폭이 낙관적일 수 있습니다. 측정 PC(i5-1135G7, 배터리 사용)는 속도가 약 3배까지 흔들려 지연시간은 같은 실행 안에서만 비교했습니다.
 - 재현: `$env:PYTHONPATH="src"` 후 `.\.venv\Scripts\python.exe benchmarks/stt_experiment.py compare` 또는 `hallucination` (비게임 문장 음성 생성: `benchmarks/make_tts_samples.ps1 -SentencesFile negative_sentences.json -OutDir data/negative`). 상세 결과: `docs/DEVLOG.md`
+
+## 19. 번역 문맥 처리 (게임 용어)
+
+- 문장에 게임 신호("B site", "enemies", "ult", 요원 이름 등)가 있을 때만 `spike`, `peek`, `mid`, `ult` 같은 모호한 용어를 처리합니다. 일반 대화는 건드리지 않습니다.
+- 설정: `translation_game_mode`(기본 켬)로 문맥 처리를 끌 수 있고, `translation_use_glossary`는 전체 용어 처리 스위치입니다(`--no-glossary`). beam 4는 그대로입니다.
+- `translation_repetition_penalty`(기본 1.0), `translation_no_repeat_ngram_size`(기본 0)는 끈 상태의 선택 설정입니다. 효과를 검증하지 못해 기본값을 바꾸지 않았습니다.
+- 평가: `$env:PYTHONPATH="src"` 후 `.\.venv\Scripts\python.exe benchmarks/translation_experiment.py compare --old-glossary <이전 glossary.py> --md docs/TRANSLATION_EVAL.md`. 결과와 한계: `docs/DEVLOG.md`, 결정: `docs/DECISIONS.md` 36~37
+
+### OPUS-MT 비교 실험 (선택, 제품 기본 모델 아님)
+- 비교용 모델은 `models/`(Git 제외)에 있고, 변환·비교는 별도 가상환경 `models/convert-venv`에서만 실행합니다. 설치 목록: `benchmarks/requirements-convert.txt`. 기존 `.venv`는 바뀌지 않습니다.
+- 재현: `models/convert-venv/Scripts/python.exe benchmarks/translation_compare.py run --model nllb|opus --out <json> --old-glossary <이전 glossary.py>` 후 `report`. 결과표와 사람 평가 열: `docs/TRANSLATION_COMPARE.md`, 해석: `docs/DEVLOG.md`, 결정: `docs/DECISIONS.md` 38
+- 변환 방법과 주의(`vocab.json` 불일치 때문에 `source.spm` id를 직접 사용): `docs/DEVLOG.md` 2026-12-13 OPUS-MT 항목
+
+### 번역 품질 현황과 모델 결정 (DAY 5, PR #13)
+- 기본 번역 모델은 **NLLB-200 600M**을 유지합니다. 경량 후보 `opus-mt-tc-big-en-ko`(CC-BY-4.0)는 평균 약 0.1초, 메모리 약 263MB로 가볍지만 제품 백엔드에는 통합하지 않았습니다(실험 후보).
+- 사용자 직접 평가(20문장): NLLB 5%, OPUS-MT 20%, 둘 다 사용 가능 15%, **둘 다 부적합 60%**. 두 모델 모두 게임 문맥 이해와 자연스러운 번역에 한계가 있습니다.
+- 용어·후처리 규칙은 문맥 신호가 있을 때만 일부 용어와 어미를 고치며, 신호 없는 짧은 콜아웃과 STT 오류는 해결하지 못합니다. 경량 LLM 기반 문맥 번역은 데스크톱 환경에서 별도로 검토할 예정입니다.
+- 근거 표와 실험 결과: `docs/TRANSLATION_COMPARE.md`, `docs/TRANSLATION_EVAL.md`, `docs/DEVLOG.md`, `docs/DECISIONS.md` 36~38
+- 검증 상태: 일반 테스트 307개, 실제 NLLB 모델 테스트 18개, 실제 장치(WASAPI → VAD → STT → MT → 오버레이) 테스트 2개를 실행해 통과했습니다. 발화 종료 → 출력 지연은 평균 약 1.35초로 **목표(1초 미만)에 미달**이며, 번역 품질도 목표에 미치지 못합니다.

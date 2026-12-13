@@ -39,6 +39,12 @@ class NllbBackend:
             intra_threads=config.translation_cpu_threads,  # CPU threads used for that sentence
         )
         self._beam_size = config.translation_beam_size
+        # Optional repetition guards; only passed to the engine when switched on.
+        self._extra = {}
+        if config.translation_repetition_penalty > 1.0:
+            self._extra["repetition_penalty"] = config.translation_repetition_penalty
+        if config.translation_no_repeat_ngram_size > 0:
+            self._extra["no_repeat_ngram_size"] = config.translation_no_repeat_ngram_size
 
     def translate(self, text: str) -> str:
         tokens = self._tokenizer.encode(text, add_special_tokens=False).tokens
@@ -49,6 +55,7 @@ class NllbBackend:
             target_prefix=[[self.TARGET_LANG]],  # forces Korean output
             beam_size=self._beam_size,
             max_decoding_length=256,
+            **self._extra,
         )
         output = result[0].hypotheses[0]
         if output and output[0] == self.TARGET_LANG:

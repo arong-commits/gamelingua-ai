@@ -623,3 +623,134 @@ $env:PYTHONPATH="src"
 - prompt에 없는 평가 용어·요원 이름, temperature 0의 반복 환각 빈도, `no_speech_prob` 필터의 실제 음성 손실률
 - 말과 효과음이 겹친 입력, 실시간 장치 캡처에서의 VAD 차단
 - 실제 장치 캡처·실시간 모드·게임 실행 중의 지연, 전원 연결 상태의 지연
+
+## 2026-12-13 - 문맥 기반 번역 개선 (`feature/translation-optimization`)
+
+### 변경 내용
+- `translation/glossary.py`: 게임 신호가 있을 때만 모호한 용어(spike, peek, mid, rotate, low, save, ult, comms 등)를 바꾸고 규칙 태그를 반환. "The the" 중복 수정, 요원 이름 일부(7개)는 한글로 보호. 숫자·사이트 글자·부정어가 사라지면 원문을 사용
+- `translation/postprocess.py`(신규): 발동한 규칙의 한국어 용어 보정과 조사 보정, 반복 출력 정리, "blah blah" 처리, 짧은 게임 콜아웃의 일부 어미(하세요/해요/합니다/입니다/있습니다 등)만 반말로 변환
+- `config.py`: `translation_game_mode`(기본 true), `translation_repetition_penalty`(1.0, 끔), `translation_no_repeat_ngram_size`(0, 끔). beam 4 등 기존 기본값은 그대로. `backends.py`는 옵션이 켜졌을 때만 CTranslate2에 전달
+- `benchmarks/translation_eval.json`(개발 28문장), `translation_validation.json`(검증 41문장), `translation_experiment.py`(`compare`, `decoding`), `docs/TRANSLATION_EVAL.md`(원문/기존/개선 비교표, 사람 평가 열)
+- 테스트: `tests/test_translation_context.py` 신규, `test_translation.py`의 요원 이름 기대값만 변경 ("Jett"가 한글로 보호됨)
+
+### 평가 (beam 4, 같은 모델, STT 없음)
+| 세트 | 방식 | 누락 | 오역 | 부정 손실 | 반복 |
+|---|---|---|---|---|---|
+| dev 28 | 기존 | 0 | 4 | 0 | 0 |
+| dev 28 | 개선 | 0 | 2 | 0 | 0 |
+| validation 41 | 기존 | 7 | 2 | 0 | 1 |
+| validation 41 | 개선 | 4 | 0 | 0 | 0 |
+
+- dev는 규칙을 만들 때 본 문장이라 낙관적. validation은 규칙 작성 뒤에 처음 돌렸지만, 이후 버그(조사, 정규식, 반복 상한, v2 정답 목록의 "윗층" 누락)를 고치며 다시 돌렸으므로 완전한 보류 평가는 아님
+- 자동 지표는 정해 둔 정답 표현·금지 표현·부정어·반복만 확인. 자연스러움과 의미는 `docs/TRANSLATION_EVAL.md`의 사람 평가 열로 판단
+- 해결: "My ult's ready" 자궁→궁극기, "The spike is down" 폭탄→스파이크, "The spike in sales" 오염 없음, "Blah blah", "가"×24 반복→7, 요원 이름 누락
+- 해결 못 함: "Run it down", "That's a walk", "play this"(신호 없음), "Defuse it"(무력화), "Peek mid"(중심), "low on A short"("낮습니다"), "two there"(두 가지)
+- 반복 억제 옵션: 검증셋에서 지표 동일. 반복 입력 1개만 줄었고 의미가 빠짐 → 기본 끔 (DECISIONS 37)
+- 지연: 이번 실행은 기존·개선 모두 평균 0.8~1.0초로 이전(0.27초)보다 느림(원인 미확인, 같은 실행 안에서 기존/개선 차이는 거의 없음). 최대 2.23초 사례는 재현하지 못함
+- "기존 로그의 긴 문장 반복 사례": `logs/app.log`는 번역문을 기록하지 않아 원문 사례를 찾지 못함. 대신 반복을 유도하는 합성 문장 5개(r1~r5)를 추가함
+
+### 문제 해결
+- 요원 이름·신호 정규식을 `\b` 이스케이프가 깨진 채 저장해(파일에 제어 문자가 들어감) 신호가 감지되지 않음 → 제어 문자를 정규식 이스케이프로 복구하고 테스트로 확인
+- `습니다→어` 규칙이 형용사("낮습니다"→"낮어")를 깨뜨림 → 있/없/했/였/됐/갔/왔/봤 뒤로 한정
+
+### 대체 모델 사전 조사 (`Helsinki-NLP/opus-mt-tc-big-en-ko`, 다운로드·설치 안 함)
+- 라이선스 `cc-by-4.0`, Marian transformer-big, 약 2.09억 파라미터, 커밋 `ae8606b7`(2023-10-10), flores101 eng-kor BLEU 13.7
+- 변환 입력 최소 파일: `model.safetensors` 418MB + `source.spm`/`target.spm`/`vocab.json` 약 2.6MB ≈ 421MB. 전체 저장소는 1.69GB(TF 가중치 포함)
+- 변환 명령(공식 문서의 Marian 예시 기반, 이 모델의 int8은 미검증): `ct2-transformers-converter --model Helsinki-NLP/opus-mt-tc-big-en-ko --quantization int8 --output_dir models/opus-mt-tc-big-en-ko-ct2-int8`
+- 추가 의존성: 변환용 `transformers[torch]`(수 GB의 torch), 실행 시 `sentencepiece`(`.spm` 로딩). 지금의 `tokenizers`로는 대체 불가(추정)
+- 불확실: 카드의 "목표 언어 토큰 `>>id<<` 필수" 문구와 예제가 서로 어긋남, 한국어 토큰 값 미확인, 최대 입력 길이 미기재, BLEU 13.7은 일반 문장 기준이라 게임 대화 품질은 모름
+
+### 테스트
+- `pytest -m "not slow"` 291개 통과, 실제 번역 모델 테스트(`test_translation_real.py`, `test_integration_real.py`) 11개 통과·1개 건너뜀
+
+### 미검증
+- 사람 평가 점수(비교표의 빈 열), 실제 음성에서 STT 오류와 결합한 결과, 실제 게임 대화 신호 목록의 적합성
+- 신호 없는 콜아웃, 반복 입력 1개에서의 옵션 효과, 지연 악화 원인, 대체 모델의 변환·품질·지연
+
+## 2026-12-13 - OPUS-MT 대체 모델 비교 (`feature/translation-optimization`)
+
+### 환경 (기존 `.venv`는 변경하지 않음)
+- 변환용 가상환경 `models/convert-venv`(Git 제외 폴더), 설치 목록은 `benchmarks/requirements-convert.txt`(43개: torch 2.15.0, transformers 5.27.1, sentencepiece 0.2.3, ctranslate2 4.9.3, psutil 7.2.2 등). 기존 `.venv`의 `pip freeze`는 작업 전과 동일함을 확인. 제품의 CT2는 4.9.1이고 이번 비교는 4.9.3에서 실행함
+- 다운로드: 고정 커밋 `ae8606b7` 중 `model.safetensors`와 토크나이저·설정 파일만 402MB (`models/opus-mt-tc-big-en-ko-hf`)
+- 변환: `ct2-transformers-converter --model models/opus-mt-tc-big-en-ko-hf --quantization int8 --output_dir models/opus-mt-tc-big-en-ko-ct2-int8` → 약 49초, 212MB. 변환은 실패하지 않았고 재시도하지 않음
+
+### 변환 후 문제와 원인 (독립 번역 테스트)
+- `transformers`의 `AutoTokenizer`로 입력하면 "enemies", "main", "even" 등이 `<unk>`가 되어 HF 원본 모델도 엉뚱한 번역("에픽 -4ll.")을 함 → 변환 오류가 아니라 입력 문제
+- 원인: `vocab.json`(32001개)은 `target.spm`과만 일치하고 `source.spm`의 조각 25,330개가 없음. `source.spm`의 id를 그대로 모델 입력 id로 쓰고(문장 끝 `</s>`=2), CT2에는 `shared_vocabulary.json[id]`를 토큰으로 넣으면 모델 카드 예제("2, 4, 6 등은 짝수입니다.")가 재현됨. HF 원본·CT2 int8 둘 다 확인
+- 모델 카드의 `>>id<<` 목표 언어 토큰은 쓰지 않아도 정상 번역됨(en-ko 단일 목표)
+
+### 비교 방법 (`benchmarks/translation_compare.py`)
+- 같은 105문장(dev 28 + validation 41 + 미사용 holdout 36), beam 4, int8, 4스레드, 모델당 별도 프로세스 1회. 방식은 `none`(용어 처리 없음), `old`(PR #13 이전), `new`(개선)
+- holdout은 규칙과 비교 스크립트를 쓰기 전에 만든 문장이지만, 결과를 본 뒤 두 가지(plant 신호, 반복 정리)를 고치고 다시 한 번 돌림. 첫 실행의 NLLB 지연(평균 0.5~0.9초)은 같은 컴퓨터의 다른 부하로 크게 흔들려 폐기하고 두 번째 실행만 보고함
+- `docs/TRANSLATION_COMPARE.md`: 원문, NLLB 3종, OPUS 3종 번역, 문장별 지연, 사람 평가 열
+
+### 실측 결과
+| 모델 | 평균 지연 (none/old/new) | P95 (new) | CPU 사용률 | RSS 로드 후 / 최대 |
+|---|---|---|---|---|
+| NLLB 600M int8 | 0.39 / 0.45 / 0.46초 | 1.05초 | 약 400% (4스레드) | 732MB / 1040MB |
+| OPUS-MT big int8 | 0.09 / 0.09 / 0.10초 | 0.23초 | 약 400% | 263MB / 427MB |
+
+- 자동 지표(문장 수, 누락/오역): holdout NLLB none 7/0 → new 2/0 (최종 코드 재실행), OPUS none 6/4 → new 2/4. validation NLLB 8/2 → 4/0, OPUS 9/0 → 6/0. OPUS의 old glossary는 validation에서 누락이 9 → 11로 더 나빠짐
+- OPUS의 holdout 오역 4개는 모두 일반 문장의 "spike"를 모델이 "스파이크"로 번역한 것(모델 자체 동작)
+- 문장 수가 적고 정답 표현을 내가 정한 자동 지표라 통계적 차이는 말할 수 없음. 의미·자연스러움은 사람 평가 필요
+
+### 요청한 확인 사항
+1. **"save next round"의 시간 의미**: 기존 개선안은 "next"를 "this"로 바꿔 "이번 라운드"로 번역되게 했음(버그). 한정어를 보존하도록 수정(`skip buying \1 round`)하고, 재작성이 next/last/tomorrow/later/again 등 시간어를 잃으면 원문을 쓰는 검사도 추가. 결과: "다음 라운드" 보존(NLLB·OPUS 모두). 다만 "have to save next round, ..."는 NLLB가 "구매를 건너뛰면 …"(조건문)으로 바꿔 의미가 달라짐 → 재작성 문구의 부작용이 남아 있음
+2. **plant 오탐**: `plant`+`spike`를 게임 신호로 보면 "plant a spike of lavender", "Plant the spike on the roof to hold the vine"이 "폭탄/스파이크"로 번역됨(NLLB none은 "톱니"로 정상). `plant`는 단독 신호에서 제거(사이트 글자·enemy 등 다른 신호가 있을 때만 처리). 해결: 일반 문장 2개. 남은 오탐: "The enemy plant is hiding a spike…"(enemy 신호 + spike)는 여전히 "스파이크"로 번역됨. 대가: 신호 없는 "Plant the spike."는 더 이상 "폭탄"으로 바뀌지 않음(NLLB는 그대로도 "스파이크를 심지 마"로 번역)
+3. **반복 제거의 정보 손실**: "One enemy at A, one enemy at A short, and one enemy at A main."의 NLLB 출력("A에서 한 적, A에서 한 적, A에서 한 적.")이 "A에서 한 적."으로 줄어 세 명이 한 명이 됨 → 쉼표로 이어진 반복은 합치지 않고, 공백으로만 이어진 반복만 합치도록 수정. 원문에 같은 절이 두 번 나오면("One shot. One shot.") 합치지 않음(`_source_repeats`). 남은 위험: 공백으로 이어진 의미 있는 반복("Go go go"의 개수 등)은 원문 반복 횟수+1까지만 남기므로 그 이상은 잘림. "가"×24는 7개로 잘림(원문 6개)
+4. **기존 실시간 로그의 긴 문장 사례**: `logs/app.log`는 번역문을 기록하지 않아(개인정보 보호) 원문 사례를 얻지 못함. 합성 반복 문장 r1~r5와 holdout의 반복 문장 i1~i8로 대체. 실제 사례는 받으면 추가 필요. 관찰: NLLB는 "Go go go…"에서 "가"×24로 폭주하고, OPUS는 "이동 이동 이동 이동"처럼 개수는 줄이지만 폭주하지 않음(원문 6개 → 4개, 개수 손실)
+
+### 추가 발견
+- 요원 이름을 한글로 바꿔 넣는 전처리는 NLLB에서는 이름을 지키지만 OPUS에서는 3/3 이름이 사라짐(`protect_names=False` 옵션 추가, 비교에서 OPUS는 끔)
+- OPUS는 "Defuse it"을 "그것을 거부하십시오", "enemies"를 "원수"로 번역하고, "~십시오" 문체와 띄어쓰기 오류가 보임. 후처리가 OPUS 출력을 바꾼 것은 의도한 용어·어미 변경뿐임(24/105문장)
+- 후처리가 의도와 다르게 줄인 문장은 NLLB의 "가"×24뿐(의도한 동작)
+
+### 테스트
+- `pytest -m "not slow"` 303개 통과, 실제 NLLB 번역·통합 테스트 11개 통과·1개 건너뜀. 새 테스트: plant 단독 비신호, 시간어 보존, 쉼표 나열 보존, 절 반복 보존, `protect_names`
+
+### 미검증
+- 사람 평가(`docs/TRANSLATION_COMPARE.md`의 빈 열), 실제 음성+STT 오류 결합, 실제 게임 대화에서의 신호 목록 적합성
+- NLLB·OPUS 지연의 장시간 안정성(이번 지연은 한 번 실행, 첫 실행은 부하로 흔들림), 제품 CT2 4.9.1에서의 OPUS 동작(비교는 4.9.3), Windows 전원 연결 상태
+- OPUS의 소스 토크나이저 불일치가 저장소 문제인지 transformers 5.x 문제인지(5.x가 아닌 4.x에서는 확인하지 않음)
+- OPUS 제품 통합(백엔드 클래스, `sentencepiece` 의존성, 모델별 전처리 설정)은 구현하지 않음
+
+## 2026-12-13 - DAY 5 최종 검증과 정리 (`feature/translation-optimization`, PR #13)
+
+### DAY 5 목표와 구현 요약
+- 목표: 직역 중심의 번역을 게임 문맥에 맞게 개선하되 일반 대화는 오염시키지 않기
+- 구조: 영어 입력 → `glossary.preprocess`(신호 검사, 규칙 태그) → NLLB(beam 4) → `postprocess`(발동한 규칙의 용어·조사 보정, 반복 정리, 일부 어미 반말화) → 출력. `translation_game_mode`로 문맥 처리를 끄고 `translation_use_glossary`로 전체를 끔
+- 평가 도구: 개발·검증·미사용 문장 105개, `benchmarks/translation_experiment.py`(기존 대비), `translation_compare.py`(NLLB 대 OPUS-MT, 자원 측정), `docs/TRANSLATION_EVAL.md`, `docs/TRANSLATION_COMPARE.md`
+
+### 사용자 직접 평가 (20문장)
+| 평가 | 문장 수 | 비율 |
+|---|---|---|
+| NLLB 선택 | 1 | 5% |
+| OPUS-MT 선택 | 4 | 20% |
+| 둘 다 사용 가능 | 3 | 15% |
+| 둘 다 부적합 | 12 | 60% |
+
+- 두 모델 모두 게임 문맥 이해와 자연스러운 번역에 한계가 있고, 60%는 어느 쪽도 쓸 수 없었음. 후처리·용어 규칙만으로는 한계가 분명함
+- 결정: NLLB를 기본 모델로 유지, OPUS-MT는 경량 실험 후보로만 기록, OPUS-MT 백엔드 통합은 이번 PR에서 제외, 반복 억제 옵션은 기본 끔 유지, 경량 LLM 기반 문맥 번역은 데스크톱 환경에서 별도로 검토 (DECISIONS 38)
+
+### 최종 코드 검토에서 보수적으로 바꾼 규칙 (정보 손실 방지)
+- 약한 신호(`enemy`, `rifle`, `flank`)는 일반 영어에도 흔하므로 약한 변환(rotate, mid, low 등)에만 허용하고, `spike`→`bomb`, `peek`, `heaven`은 강한 신호(site 글자, ult, defuse, 요원 이름 등)가 있을 때만 변환. 결과: "The enemy plant is hiding a spike in the garden."의 오탐 제거
+- `save this/next round`는 게임 신호가 있을 때만 변환("Save the next round of funding."은 그대로). `comms`도 단독 신호에서 제거하고 다른 신호가 있을 때만 "voice chat"으로 변환("We lost comms with the ship."은 그대로)
+- 반복 상한은 최소 3개(원문 반복 1회짜리 절 중복이 있어도 한국어의 정상적 3회 반복을 자르지 않음)
+- 점검 항목: 숫자·사이트 글자·부정어·시간어는 재작성 전후 비교로 보존, 반복 정리는 공백으로만 이어진 반복에 한정하고 쉼표 나열과 원문 반복은 건드리지 않음, 반말 변환은 8단어 이하 게임 콜아웃의 일부 어미에만 적용(정중 표현이 있으면 제외)
+- 설정 호환: 새 설정 3개(`translation_game_mode`, `translation_repetition_penalty`, `translation_no_repeat_ngram_size`)는 모두 기본값이 있어 기존 JSON 설정이 그대로 동작. 기본 beam 4, 반복 억제 끔
+
+### 최종 실측 (최종 코드, 같은 105문장·beam 4·int8·4스레드, 1회)
+- NLLB 평균 0.39(none) / 0.45(old) / 0.46(new)초, P95 0.80 / 0.88 / 1.05초, 최대 1.51초. OPUS 평균 0.09 / 0.09 / 0.10초, P95 0.16 / 0.15 / 0.23초. 이 컴퓨터의 다른 부하로 같은 코드도 실행마다 NLLB 평균이 0.31~0.46초로 흔들렸고, glossary 전후의 지연 차이는 그 오차 안임
+- 메모리: NLLB 로드 후 732MB·최대 1040MB, OPUS 263MB·427MB
+- 자동 지표(누락/오역): dev NLLB new 0/2, validation 4/0, holdout 2/0(none 7/0). 반복 지표 1건은 쉼표 나열("A에서 한 적, A에서 한 적, …")을 반복으로 센 지표의 오탐이며 출력은 정상적으로 유지됨
+
+### 최종 테스트 (실제 실행한 것만 기록)
+- `pytest -m "not slow"`: 307개 통과
+- 실제 모델 테스트(`-m slow`, `GAMELINGUA_TEST_WAV=sample.wav`, NLLB 경로 지정): 18개 통과, 2개 건너뜀(장치 테스트, 아래에서 따로 실행)
+- `integration.cli sample.wav`(STT → MT): 2개 발화 모두 번역 성공, 유실 0. 인식문 "2 Nm at A main"과 "Locate to be safe."는 STT 오인식으로 번역 품질과 무관(STT는 이번 PR에서 변경하지 않음)
+- 실제 장치 `tests/test_live_real.py`(`GAMELINGUA_TEST_AUDIO=1`): 2개 통과. WASAPI 루프백 → VAD → STT → MT → 오버레이 경로에서 발화 2개 처리, 자막 2개 표시, 큐 유실 0, 캡처 드롭 0, 발화 종료 → 출력 평균 1.35초(최대 1.38초), CPU 64%(한 코어 기준), 메모리 최대 1238MB. 지연 목표(1초 미만)는 여전히 미달
+- 실제 게임 위에서의 동작, 전원 연결 상태와 장시간 안정성은 검증하지 않음
+
+### 남은 한계
+- 신호가 없는 짧은 콜아웃("Run it down", "That's a walk")과 STT 오류는 해결하지 못함. 사용자 평가에서 둘 다 부적합이 60%
+- 규칙의 신호 목록은 직접 고른 것이라 새 용어마다 갱신이 필요하고, 실제 게임 대화에서의 적합성은 미검증

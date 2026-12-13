@@ -10,7 +10,8 @@ from dataclasses import dataclass
 from gamelingua.config import Config
 from gamelingua.translation.backends import create_backend
 from gamelingua.translation.errors import InferenceError, InvalidInputError, ModelLoadError
-from gamelingua.translation.glossary import apply_glossary
+from gamelingua.translation.glossary import Prepared, preprocess
+from gamelingua.translation.postprocess import postprocess
 
 logger = logging.getLogger(__name__)
 
@@ -48,8 +49,12 @@ class Translator:
         backend = self.load_model()
         start = time.perf_counter()
         try:
-            prepared = apply_glossary(source) if self.config.translation_use_glossary else source
-            translated = backend.translate(prepared)
+            use_terms = self.config.translation_use_glossary
+            game_mode = self.config.translation_game_mode
+            prepared = preprocess(source, game_mode) if use_terms else Prepared(source)
+            translated = backend.translate(prepared.text)
+            if use_terms:
+                translated = postprocess(translated, source, prepared.tags, game_mode)
         except Exception as e:
             raise InferenceError(f"translation failed: {e}") from e
         elapsed = time.perf_counter() - start

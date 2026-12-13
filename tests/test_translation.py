@@ -94,11 +94,11 @@ def test_nllb_backend_token_format_and_threads(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("text, expected", [
     ("Spike down.", "The bomb has been dropped."),
-    ("Plant the spike.", "Plant the bomb."),
+    ("Plant the spike at B site.", "Plant the bomb at area B."),
     ("Rotate to B site.", "Move to area B."),
     ("Save your weapon.", "Keep your gun."),
     ("Don't peek mid.", "Don't look at the middle."),
-    ("Jett is holding heaven.", "Jett is holding the upper floor."),
+    ("Jett is holding heaven.", "제트 is holding the upper floor."),
     ("Let's rush B.", "Let's attack B quickly."),
 ])
 def test_glossary_rewrites_jargon(text, expected):
@@ -107,16 +107,16 @@ def test_glossary_rewrites_jargon(text, expected):
 
 @pytest.mark.parametrize("text", [
     "Don't rush a decision.", "This is a site for games.", "See you in the mid-season.",
-    "two enemies at A main", "I'm low HP.",
+    "two enemies at A main", "I'm low HP.", "Plant the spike.",
 ])
 def test_glossary_leaves_other_text_alone(text):
     assert apply_glossary(text) == text
 
 
-@pytest.mark.parametrize("enabled, sent", [(True, "Plant the bomb."), (False, "Plant the spike.")])
+@pytest.mark.parametrize("enabled, sent", [(True, "Plant the bomb at area B."), (False, "Plant the spike at B site.")])
 def test_glossary_can_be_disabled(enabled, sent):
     translator, backend, _ = make_translator(replace(Config(), translation_use_glossary=enabled))
-    translator.translate("Plant the spike.")
+    translator.translate("Plant the spike at B site.")
     backend.translate.assert_called_once_with(sent)
 
 
