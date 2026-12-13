@@ -267,6 +267,13 @@
 - 이유: 추가 패키지 없음, 노트북·데스크톱에 동일 적용, hook을 저장소에서 버전 관리
 - 트레이드오프: PC마다 gitleaks 설치와 `core.hooksPath` 설정을 수동으로 1회 해야 함. `--no-verify`, `core.hooksPath` 변경 등으로 로컬에서 우회 가능(운영 규칙으로 금지, `CLAUDE.md` 참고). pre-commit hook은 `git commit`으로 만드는 커밋만 검사하므로 자동 merge(`pre-merge-commit` hook 영역), rebase, cherry-pick, `git am`, GitHub 웹 커밋은 검사하지 않음(서버 측 push protection이 보완하나 지원 패턴만 막음). 정규식·엔트로피 기반이라 모든 비밀을 잡지 못하며, AWS 문서 예시 키처럼 기본 allowlist로 제외되는 값이 있음. Linux/macOS는 실행 권한을 Git 인덱스에 100755로 기록 완료했으나 실제 동작은 [미검증]. 실제 `git commit`·한국어 경로 동작도 [미검증]
 
+### 40. VAD 지연 최적화 진행 순서: 측정 편향 수정 → 설정 실험, LocalAgreement 보류 (2026-12-14)
+- 문제: 지연이 1초 목표를 넘음([기존 기록] 노트북 TTS 1.39초, 데스크톱 영상 테스트 평균 2.65초 [사용자 제공, 지연 정의·조건 미확인]. 조건이 달라 직접 비교 불가). 현재 측정에 편향이 있음(VAD가 판정한 종료 기준, 디지털 무음 꼬리, 오버레이 시간 제외)
+- 선택: 측정 편향을 먼저 고치고 데스크톱 기준값을 새로 측정한 뒤, STT·번역을 고정하고 VAD 설정(최소 무음 500/350/250/200 ms, block 4/2/1프레임)을 비교. 근거와 승인이 있기 전까지 제품 기본값은 바꾸지 않음. 세부 계획은 `docs/VAD_EXPERIMENT_PLAN.md`
+- 대안: LocalAgreement-2 스트리밍 부분 출력(Macháček et al. 2023), 2단계 종료 판정, temperature fallback 끄기, GPU 추론·모델 변경
+- 이유: 과거 노트북 기록에서 VAD 대기가 가장 큰 단계였고, 설정 변경은 코드 변경이 가장 작음. LocalAgreement는 Macháček et al. 2023(RESEARCH_DAY6 [1])에서 48GB GPU와 large-v2로 평가됐으나 여기서는 CPU base.en에서 호출당 인코더 비용이 약 0.5-0.6초([기존 기록], `docs/DEVLOG.md:519`), code-reviewer가 구조 변경이 필요함을 코드로 확인
+- 트레이드오프: 무음을 줄이면 문장 중간 분할과 번역 문맥 손실 위험이 있음. 부분 자막이 없어 체감 지연은 개선되지 않음. VAD 조정만으로 1초에 도달하기는 어려울 것으로 [예상] (근거: 노트북 기록 기반 단순 계산 약 1.10초(VAD_EXPERIMENT_PLAN §1), 데스크톱은 미측정)
+
 ### 미정 (측정·비교 후 기록 예정)
 - 상업 배포용 번역 모델 (M2M100 등, `sentencepiece` 추가 여부). 프로토타입용 모델은 결정 18에서 선정 완료
 - VAD 임계값·무음 시간 최종값 (실제 게임 음성 샘플로 튜닝)

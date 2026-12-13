@@ -809,3 +809,40 @@ $env:PYTHONPATH="src"
 
 ### 결정
 - DECISIONS 39
+
+### 정정 (2026-12-14, DAY 6 사전 검증)
+위 PR #22 절은 커밋 전에 작성되어, "34커밋" 검사는 PR #22 이전 상태 기준이다. 아래는 병합 후 확인 결과이다. [실측, CTO 실행, 2026-12-14]
+- PR #22는 GitHub에서 2026-12-13 17:13:58 UTC(2026-12-14 02:13:58 KST)에 병합됨
+- 커밋: `506793e`(로컬 커밋, 부모 1개, 파일 7개, +199줄, 작성자·커밋자 이메일은 GitHub noreply)와 병합 커밋 `7f7d6c2`(GitHub 웹 병합으로 생성, 커밋자가 GitHub이므로 로컬 pre-commit hook 대상 아님)
+- 병합 후 전체 이력 검사: `gitleaks git --redact=100 --exit-code 2 --no-banner --log-opts="--all --diff-merges=first-parent" .` → 36커밋(일반 21, 병합 15), 약 1.16 MB, no leaks found, 종료 코드 0
+- 설정 확인: `core.hooksPath=.githooks`, `.githooks/pre-commit` 추적 중, Gitleaks 8.30.1, 확인 시점에 작업 트리 깨끗, `main` = `origin/main`
+- [실측, 사용자 확인, 2026-12-14] `506793e` 커밋 시 pre-commit hook이 자동 실행됨: Gitleaks no leaks found, 검사 시간 272ms, 커밋 성공. 이 확인은 커밋 당시 터미널 출력 기준이며 git 메타데이터에는 남지 않음
+- 이에 따라 위 PR #22 절의 "[미검증] 실제 `git commit` 경로와 한국어가 포함된 실제 경로에서의 동작" 항목은 이 PC의 이 저장소 기준으로 확인됨. 다른 PC(노트북)와 다른 OS는 계속 [미검증]
+
+## 2026-12-14 - DAY 6: 논문 기반 AI 개발팀 강화 (문서·설정만)
+
+### 사전 검증 [실측, CTO 실행]
+- PR #22 병합 완료, 작업 트리 깨끗, 전체 이력 gitleaks 종료 코드 0, `core.hooksPath` 정상 (위 정정 참고)
+- 디렉터리 전체 검사(`gitleaks dir .`)는 사용자 지시에 따라 사용하지 않음
+
+### 과정
+1. ai-researcher가 논문 3편 분석
+2. performance-engineer와 code-reviewer가 적용 가능성을 독립적으로 검토(읽기 전용)
+3. CTO가 핵심 수치를 표본 확인(DEVLOG 단계 평균, config·vad 줄 번호)
+4. 사용자 정정 반영: 데스크톱 2.65초와 노트북 1.39초는 비교 불가, 1.10초는 단순 추정, Whisper 표는 ICML Appendix A.1 Table 5 p.14, Whisper VAD는 Silero VAD와 다름
+
+### 산출물
+- `docs/RESEARCH_DAY6.md`, `docs/VAD_EXPERIMENT_PLAN.md`
+- `CLAUDE.md` §7에 한 줄(직원 보고의 핵심 수치를 CTO가 표본 확인) 추가, §8 신설(팀 연구 윤리, 지연·측정값 비교, 의사결정 원칙)
+- 에이전트 파일 6개에 각각 "## 전문 업무 지침" 절 추가. 역할, 모델, 도구·권한, 금지 목록은 변경 없음
+- 줄 수(전 → 후, 코드 리뷰 반영 후): ai-researcher 42→49, code-reviewer 38→45, performance-engineer 51→58, qa-engineer 40→46, software-engineer 41→47, technical-writer 39→45, CLAUDE.md 131→161
+- 코드 리뷰 반영: qa-engineer의 실행 위임 지침을 기존 Bash 범위 안으로 좁힘(권한 확대 없음), 중복 지침 정리(시간 기준 구분은 CLAUDE.md §8로 이동), §8에 태그 정의 추가, 문서의 지연 정의 (a) 목표/(a') 현재 측정 분리와 인용 위치 보강
+
+### 범위 변경
+- 실험 준비(벤치마크·제품 코드, 데이터 생성, 브랜치)는 승인됐다가 파일 변경 전에 사용자가 철회함. 코드 변경 없음
+
+### 미승인·미실행
+- VAD 구현, 벤치마크·제품 코드 변경, 데이터 생성, 실험, 설치·다운로드, commit/push/merge
+
+### 결정
+- DECISIONS 40
