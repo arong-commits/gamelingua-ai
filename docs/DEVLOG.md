@@ -846,3 +846,59 @@ $env:PYTHONPATH="src"
 
 ### 결정
 - DECISIONS 40
+
+## 2026-12-14 - 외부 스킬 4종 도입 (설정·문서만)
+
+### 작업 (`chore/external-skills`, 노트북)
+- `.claude/skills/`에 12개 파일 설치: systematic-debugging, test-driven-development, verification-before-completion, handoff. 출처·해시·diff는 `docs/EXTERNAL_SKILLS.md`
+- `CLAUDE.md` 9절(우선순위·배정), 직원 정의 3개(qa, software, performance)에 사용 지침 1줄씩, `.gitattributes`에 `.claude/skills/** -text`. 역할·모델·도구 권한과 제품 코드·테스트는 변경 없음
+
+### 문제와 해결
+- 계획서의 설치 스크립트를 화면에서 복사하면 깨짐: 내부의 코드 블록 표시가 바깥 블록을 닫음. 4중 백틱으로 바꾸고 파일에서 추출해 `ast`/`compile` 검사 후 실행
+- PowerShell 5.1의 `>`는 인코딩을 바꿀 수 있어, Python이 `gh api` 출력을 바이트 그대로 저장
+
+### 검증 [실측, CTO 실행]
+- 해시: 설치 전 원본·설치본 48개 값, 설치 후 디스크 12개 파일의 SHA-1·SHA-256이 예상값과 일치
+- `git check-attr`: 스킬 파일 `text: unset` 확인
+- `pytest -m "not slow"`: 전후 모두 307 통과, 20 제외
+- Hook(일회용 저장소, 실제 `git commit`): 정상 파일 종료 코드 0, 무작위 가짜 GitHub 토큰 종료 코드 1로 차단(github-pat, REDACTED, 원문 출력 없음). 저장소는 삭제
+- 스킬 인식: 설치 직후 같은 세션의 스킬 목록에 3개 표시. handoff는 직접 호출 전용이라 목록에 없음
+
+### 미검증
+- 직원의 스킬 읽기: qa·software·performance를 1회씩 호출했으나 3명 모두 스킬을 읽지 않음. 받은 정의에 새 문장이 없었음(원인은 세션 시작 시 정의 로드로 추정). Claude Code 재시작 후 재확인 필요
+- `/handoff` 직접 호출, 재시작 후 `/skills` 표시
+- 이 프로젝트 저장소의 실제 `git commit` 때 hook 실행, 데스크톱에서의 동작
+- 스킬 도입에 따른 품질·토큰 개선 효과
+
+### 결정
+- DECISIONS 41
+
+## 2026-12-14 - 직원 3명의 스킬 연동 재검증 (위 "직원의 스킬 읽기" 미검증 항목의 후속)
+
+### 이전 검증 기록 [사용자 제공, 이번 세션에서 재확인하지 않음]
+이전 세션에서 실제 JSONL 호출 기록을 검사한 결과다.
+
+| 직원 | 배정 스킬 Read 성공 | 권한 위반 |
+|---|---|---|
+| qa-engineer | 2개 | 0건 |
+| software-engineer | 1개 | 0건 |
+| performance-engineer (지침 수정 전) | 0/2 | 0건 |
+
+### performance-engineer 지침 수정 후 [실측, 이번 세션, CTO 실행]
+- 조건: 지연 병목 분석 과제로 1회 호출, 프롬프트에 스킬 이름·경로 없음. 이전 과제 원문이 없어 **이전과 완전히 동일한 조건은 아님**
+- 방법: 해당 직원의 로그 1개만 사용자 승인 스크립트로 검사 (결과 PASS, 종료 코드 0)
+- 스킬 Read 2/2 성공: `systematic-debugging` 1번째 호출(분석 전), `verification-before-completion` 21번째 호출(보고 전, 이후 Read 1회)
+- 도구 호출 22/22 성공(완료 알림의 횟수와 일치), 허용 외 도구·프로젝트 외부·민감 경로 위반 0건, Opus가 아닌 메시지 0건
+- 작업 트리 상태와 변경·미추적 파일 해시 20/20 일치 (호출 전과 검사 후 비교, 이 기록을 추가하기 전)
+
+### 범위와 한계
+- **스킬 읽기 검증과 업무 품질 개선 검증은 별개다.** 확인한 것은 Read 성공과 호출 순서, 권한 준수이며, 스킬 절차를 따랐는지와 품질·토큰 개선 효과는 `[미검증]`
+- 직원 3명의 스킬 연동 검증은 여기서 종료
+
+## 2026-12-14 - 프로젝트 스킬 4종 인식과 `/handoff` 호출 확인
+
+- [실측, 이번 세션] 세션의 스킬 목록에 `systematic-debugging`, `test-driven-development`, `verification-before-completion` 표시
+- [실측, 이번 세션] `handoff`는 목록에 없는 직접 호출 전용이며, 사용자의 `/handoff` 호출이 성공해 `docs/HANDOFF.md` 생성
+- `docs/HANDOFF.md`는 로컬 인수인계용이며 Commit 대상에서 제외
+- [사용자 제공 확인 기록] 이전 세션에서 사용자가 `/skills` 화면을 직접 확인: 프로젝트 스킬 4종 모두 표시, `handoff`는 `locked by author, user-only, project`로 표시. 위 "`/skills` 표시" 미검증 항목은 이 기록으로 정정
+- [미검증] 데스크톱에서의 스킬·hook 동작, 품질·토큰 개선 효과
