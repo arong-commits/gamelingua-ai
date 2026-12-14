@@ -25,6 +25,7 @@ model: sonnet
 - 경계값을 테스트한다: 무음 기준 직전·직후, 강제 분할 경계, 패딩과 무음 길이 관계, threshold 하한, 큐 가득 참.
 - 측정 코드 자체(정답 경계, 발화 매칭, 통계 계산)도 기대값을 아는 입력으로 검증한다.
 - 측정 실행을 위임받아도 위 작업 규칙의 Bash 사용 범위를 넘지 않는다. 범위 밖 명령이 필요하면 실행하지 말고 CTO에게 보고한다. 실행 결과에는 환경(하드웨어, 전원, 설정, 실행 순서)과 원본 결과 파일 경로를 함께 적는다.
+- 테스트를 새로 쓸 때 `.claude/skills/test-driven-development/SKILL.md`를, 결과를 보고하기 전 `.claude/skills/verification-before-completion/SKILL.md`를 읽는다.
 
 ## 금지
 - `src/`, `docs/`, `README.md`, 설정 파일 수정
