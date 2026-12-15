@@ -32,6 +32,7 @@ class Utterance:
     end_time: float
     forced_split: bool = False  # True if cut because it hit max_speech_seconds
     speech_end_time: float = None  # end of the last speech frame (end_time includes padding)
+    release_stream_time: float = None  # stream position at the end of the VAD block that emitted it
 
     @property
     def duration(self) -> float:
@@ -227,6 +228,9 @@ class StreamingSegmenter:
         return self._emit_all(finished)
 
     def _emit_all(self, utterances: list) -> list:
+        release_time = self.stats.frames * FRAME_SECONDS  # frames classified so far (incl. flush padding)
+        for utt in utterances:
+            utt.release_stream_time = release_time
         if self.out_queue is not None:
             for utt in utterances:
                 if self.out_queue.put(utt):  # True = the oldest item was dropped (data loss)

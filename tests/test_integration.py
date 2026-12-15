@@ -220,3 +220,69 @@ def test_wav_file_stream_simulation(make_wav):
     res = translate_stream(iter_wav_chunks(path, 30), CFG, fake_recognizer(["a", "b"])[0],
                            fake_translator()[0], classifier=EnergyClassifier())
     assert res.count(OK) == 2
+
+
+# --- measurement metadata: SegmentResult fields and the release log ---
+def test_segment_result_new_fields_have_defaults_and_old_positional_use_works():
+    from gamelingua.integration.stream import SegmentResult
+    s = SegmentResult(1.0, 2.0, "ok", "src", "dst")
+    assert (s.start_time, s.end_time, s.status) == (1.0, 2.0, "ok")
+    assert s.forced_split is False
+    assert s.speech_end_time is None and s.release_stream_time is None
+    assert s.emitted_at is None and s.ready_at is None
+
+
+def test_segment_result_carries_vad_metadata_and_timestamps():
+    res = run(["a b", "c d"], keep_release_log=True)
+    assert len(res.segments) == 2
+    for s in res.segments:
+        assert s.speech_end_time is not None and s.release_stream_time is not None
+        assert s.release_stream_time >= s.speech_end_time - 1e-9
+        assert s.emitted_at is not None and s.ready_at is not None
+        assert s.ready_at >= s.emitted_at
+        assert s.ready_at - s.emitted_at == pytest.approx(s.total_seconds, abs=1e-3)
+
+
+def test_forced_split_flag_reaches_segment_result_and_release_log():
+    cfg = Config(max_speech_seconds=1.0, vad_min_silence_ms=480, vad_min_speech_ms=256, vad_pad_ms=0)
+    res = run(["x y"] * 8, audio=make_audio([(3.2, True), (1, False)]), config=cfg,
+              keep_release_log=True)
+    assert any(s.forced_split for s in res.segments)
+    assert not res.segments[-1].forced_split           # the last piece ends by silence
+    forced_by_start = {r["start_time"]: r["forced_split"] for r in res.releases}
+    assert [s.forced_split for s in res.segments] == [forced_by_start[s.start_time] for s in res.segments]
+
+
+def test_release_log_is_off_by_default():
+    assert run(["a b", "c d"]).releases is None
+
+
+def test_release_log_has_metadata_only_for_every_release():
+    res = run(["first line", "second line"], keep_release_log=True)
+    keys = {"start_time", "end_time", "speech_end_time", "release_stream_time",
+            "forced_split", "emitted_at"}
+    assert len(res.releases) == 2
+    for r in res.releases:
+        assert set(r) == keys                           # no audio, no text
+    by_start = {s.start_time: s for s in res.segments}
+    for r in res.releases:
+        s = by_start[r["start_time"]]
+        assert r["emitted_at"] == s.emitted_at and r["end_time"] == s.end_time
+        assert r["speech_end_time"] == s.speech_end_time
+        assert r["release_stream_time"] == s.release_stream_time
+
+
+def test_release_log_accounts_for_dropped_utterances():
+    many = make_audio([(0.5, True), (0.7, False)] * 6)
+    cfg = Config(vad_min_silence_ms=480, vad_min_speech_ms=256, vad_pad_ms=96,
+                 speech_queue_size=1, text_queue_size=100)
+    res = translate_stream(chunks(many), cfg, fake_recognizer(["x y"] * 6, cfg, delay=0.3)[0],
+                           fake_translator(config=cfg)[0], classifier=EnergyClassifier(),
+                           keep_release_log=True)
+    assert res.speech_dropped >= 1 and not res.timed_out
+    assert len(res.releases) == res.stats.utterances == 6
+    assert len(res.releases) == (len(res.segments) + res.speech_dropped + res.text_dropped
+                                 + res.unfinished)
+    done = {s.start_time for s in res.segments}
+    lost = [r for r in res.releases if r["start_time"] not in done]
+    assert len(lost) == res.speech_dropped + res.text_dropped + res.unfinished >= 1

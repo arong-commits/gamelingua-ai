@@ -83,6 +83,10 @@ class SpeechSegment:
     audio: np.ndarray      # 16kHz mono float32
     start_time: float      # 음성 시작 시각 (time.perf_counter)
     end_time: float        # 음성 종료 시각 → 지연시간 측정 기준점
+    # (DAY 7 정정) 설계 초안이다. 실제 코드(`audio/vad.py`, `integration/stream.py`)의 시각은
+    # time.perf_counter가 아니라 오디오 스트림 위치(초)이다. 지연 기준점은 `end_time`이 아니라
+    # `speech_end_time`(패딩 제외, 스트림 위치)이며, VAD 해제 시점은 `Utterance.release_stream_time`이다.
+    # 벤치마크 v2는 실제 음성 종료를 VAD가 아닌 정답 경계에서 얻는다 (DECISIONS 42).
 
 @dataclass
 class Transcript:
@@ -134,6 +138,13 @@ sequenceDiagram
 ### 지연시간 측정 기준
 
 `SpeechSegment.end_time`(음성 종료 시점)부터 UI에 표시된 시점까지를 측정한다. (SRS NFR-01, 목표 1초 이내)
+
+**(DAY 7 갱신) 벤치마크 측정 v2 정의** (`src/gamelingua/benchmark/run.py`, `measurement_version: 2`, DECISIONS 42)
+- `end_to_result` = 결과 준비 시각 − 실제 음성 종료. 실제 음성 종료는 VAD 출력이 아니라 정답 경계(manifest `segments` 또는 깨끗한 원본의 에너지 경계)에서 얻는다
+- **overlay 출력 시각은 포함하지 않는다.** 위 목표 정의(UI 표시까지)보다 짧은 값이며, overlay 출력 계측은 미구현이다. 보고서와 `latency_definition`에 이 점을 명시한다
+- VAD 대기는 3가지로 나눈다. `vad_wait_stream`(계산 미포함, 스트림 위치 기준), `vad_wait_wall`(perf_counter 기준 release 시각), `vad_wait_vad_judged`(VAD가 판정한 종료 기준)
+- 시각은 스트림 위치(초)와 perf_counter를 구분한다. 이상적 재생 시계는 t0 + 스트림 초
+- v1 결과(과거 DEVLOG 수치)와 직접 비교하지 않는다
 
 ---
 
@@ -359,7 +370,7 @@ flowchart TD
 
 | 항목 | 측정 방법 | 목표 |
 |---|---|---|
-| 지연시간 | `utils/latency.py`가 단계별 시각을 `logs/latency.csv`에 기록, 20회 이상 평균·최대 | 음성 종료 후 1초 이내 |
+| 지연시간 (DAY 7 갱신: `utils/latency.py`는 미구현, 현재는 `benchmark/run.py` 측정 v2) | `utils/latency.py`가 단계별 시각을 `logs/latency.csv`에 기록, 20회 이상 평균·최대 | 음성 종료 후 1초 이내 |
 | FPS 감소율 | 동일 장면(사격장)에서 프로그램 ON/OFF 각 3회, 게임 내 FPS 표시 또는 PresentMon | 3% 이내 |
 | WER | 정답 텍스트가 있는 영어 샘플로 계산 | 15% 이하 |
 | 자원 사용 | 작업 관리자 / `psutil`로 CPU·RAM, `nvidia-smi`로 VRAM | 측정 후 기준 수립 |
@@ -405,3 +416,4 @@ flowchart TD
 |---|---|---|
 | v0.1 | 2026-12-02 | 초안 작성 |
 | v0.2 | 2026-12-02 | FR-05 MVP 제외 반영, 큐 삭제 시 음성 손실·삭제 횟수 기록 방안(5.4) 추가 |
+| (DAY 7) | 2026-12-15 | 지연시간 측정 기준에 측정 v2 정의 추가, SpeechSegment 시각 주석 정정, `utils/latency.py` 미구현 표시 (DECISIONS 42) |
