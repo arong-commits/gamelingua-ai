@@ -39,6 +39,12 @@ class SegmentResult:
     speech_wait_seconds: float = 0.0  # waiting in speech_queue
     text_wait_seconds: float = 0.0    # waiting in text_queue
     vad_wait_seconds: float = None    # speech ended -> VAD emitted it (live input only)
+    # Measurement metadata (time.perf_counter() values for emitted_at / ready_at)
+    forced_split: bool = False
+    speech_end_time: float = None
+    release_stream_time: float = None
+    emitted_at: float = None          # put into speech_queue
+    ready_at: float = None            # result done; total_seconds = ready_at - emitted_at
 
     @property
     def latency_seconds(self):
@@ -57,6 +63,7 @@ class RunResult:
     aborted: bool = False             # the caller gave up waiting for pending utterances
     speech_peak: int = 0              # largest speech queue backlog
     text_peak: int = 0                # largest text queue backlog
+    releases: list = None             # metadata of every VAD release (only with keep_release_log)
 
     @property
     def unfinished(self) -> int:
@@ -73,12 +80,19 @@ class RunResult:
 class _TimestampingQueue:
     """Lets the segmenter push into a BoundedQueue while remembering when each utterance arrived."""
 
-    def __init__(self, target: BoundedQueue, speech_end_clock=None):
+    def __init__(self, target: BoundedQueue, speech_end_clock=None, release_log=None):
         self.target = target
         self.speech_end_clock = speech_end_clock
+        self.release_log = release_log   # list or None; metadata only, no audio or text
 
     def put(self, utterance) -> bool:
         now = time.perf_counter()
+        if self.release_log is not None:
+            self.release_log.append({
+                "start_time": utterance.start_time, "end_time": utterance.end_time,
+                "speech_end_time": utterance.speech_end_time,
+                "release_stream_time": utterance.release_stream_time,
+                "forced_split": utterance.forced_split, "emitted_at": now})
         vad_wait = None
         if self.speech_end_clock is not None:
             vad_wait = max(0.0, now - self.speech_end_clock(utterance.speech_end_time))
@@ -87,7 +101,7 @@ class _TimestampingQueue:
 
 def translate_stream(chunks, config: Config, recognizer, translator, classifier=None,
                      on_segment=None, wait_seconds: float = 120.0, speech_end_clock=None,
-                     abort_event=None) -> RunResult:
+                     abort_event=None, keep_release_log: bool = False) -> RunResult:
     """Run 16kHz mono chunks through VAD, STT and translation. Blocks until finished.
 
     `recognizer` and `translator` are passed in, so each model is loaded only once and can be
@@ -95,6 +109,7 @@ def translate_stream(chunks, config: Config, recognizer, translator, classifier=
     soon as an utterance is done. `speech_end_clock(stream_seconds)` returns the
     time.perf_counter() value at which that moment of audio arrived (live input).
     Setting `abort_event` stops waiting for utterances that are still pending.
+    `keep_release_log=True` fills `RunResult.releases` (timing metadata of every release).
     """
     # Load before the stream starts: loading takes seconds and the queues would overflow.
     # A load failure is raised here, once, instead of once per utterance.
@@ -108,7 +123,8 @@ def translate_stream(chunks, config: Config, recognizer, translator, classifier=
     lock = threading.Lock()
 
     def finish(segment, emitted_at):
-        segment.total_seconds = time.perf_counter() - emitted_at
+        segment.ready_at = time.perf_counter()
+        segment.total_seconds = segment.ready_at - emitted_at
         logger.info("segment %.2f-%.2fs: status=%s, stt=%.2fs, translation=%.2fs, total=%.2fs",
                     segment.start_time, segment.end_time, segment.status, segment.stt_seconds,
                     segment.translation_seconds, segment.total_seconds)
@@ -129,7 +145,11 @@ def translate_stream(chunks, config: Config, recognizer, translator, classifier=
         utterance, emitted_at, vad_wait = item
         start = time.perf_counter()
         segment = SegmentResult(utterance.start_time, utterance.end_time,
-                                speech_wait_seconds=start - emitted_at, vad_wait_seconds=vad_wait)
+                                speech_wait_seconds=start - emitted_at, vad_wait_seconds=vad_wait,
+                                forced_split=utterance.forced_split,
+                                speech_end_time=utterance.speech_end_time,
+                                release_stream_time=utterance.release_stream_time,
+                                emitted_at=emitted_at)
         try:
             res = recognizer.transcribe_audio(utterance.audio,
                                               label=f"utt@{utterance.start_time:.1f}s")
@@ -166,8 +186,9 @@ def translate_stream(chunks, config: Config, recognizer, translator, classifier=
     pipeline.add_queue(text_q)
     pipeline.add_worker("stt", stt_step, speech_q, text_q)
     pipeline.add_worker("translation", translation_step, text_q)
+    release_log = [] if keep_release_log else None
     segmenter = StreamingSegmenter(config, classifier=classifier,
-                                   out_queue=_TimestampingQueue(speech_q, speech_end_clock))
+                                   out_queue=_TimestampingQueue(speech_q, speech_end_clock, release_log))
     started = time.perf_counter()
     pipeline.start()
     try:
@@ -195,6 +216,7 @@ def translate_stream(chunks, config: Config, recognizer, translator, classifier=
     with lock:
         result.segments = sorted(segments, key=lambda s: s.start_time)
     result.stats = segmenter.stats
+    result.releases = release_log
     result.speech_dropped = speech_q.dropped_count
     result.text_dropped = text_q.dropped_count
     result.speech_peak = speech_q.peak_size

@@ -902,3 +902,56 @@ $env:PYTHONPATH="src"
 - `docs/HANDOFF.md`는 로컬 인수인계용이며 Commit 대상에서 제외
 - [사용자 제공 확인 기록] 이전 세션에서 사용자가 `/skills` 화면을 직접 확인: 프로젝트 스킬 4종 모두 표시, `handoff`는 `locked by author, user-only, project`로 표시. 위 "`/skills` 표시" 미검증 항목은 이 기록으로 정정
 - [미검증] 데스크톱에서의 스킬·hook 동작, 품질·토큰 개선 효과
+
+## 2026-12-15 - DAY 7: 지연 측정 편향 수정 (측정 v2) (`feature/vad-optimization`)
+
+DAY 7 측정 개선 1단계. `docs/VAD_EXPERIMENT_PLAN.md` §2의 편향 3가지 중 오버레이 출력 시각을 뺀 나머지를 구현했다. 결정은 DECISIONS 42.
+
+### 변경 내용
+- `src/gamelingua/audio/vad.py`: `Utterance.release_stream_time` 추가. VAD가 발화를 내보낸 블록 끝의 스트림 위치이며 `StreamingSegmenter._emit_all`에서 설정
+- `src/gamelingua/integration/stream.py`
+  - `SegmentResult`에 `forced_split`, `speech_end_time`, `release_stream_time`, `emitted_at`(perf_counter), `ready_at`(perf_counter) 추가
+  - `RunResult.releases`, `translate_stream(keep_release_log=False)` 추가. 기본은 꺼짐이며, 켜면 모든 VAD release의 메타데이터(오디오·텍스트 없음)를 기록
+  - 기존 `vad_wait_seconds`의 `max(0.0)`와 live 출력은 바뀌지 않음
+- `src/gamelingua/benchmark/wer.py`: `align_words`, `edge_errors` 추가 (첫/마지막 단어 손실 판정)
+- `src/gamelingua/benchmark/run.py`: 측정 v2 (보고서 `measurement_version: 2`)
+  - 정답 경계: manifest `segments`(생성기가 아는 발화 구간)를 먼저 쓰고, 없으면 소음 추가 전 깨끗한 원본의 에너지 경계(`speech_bounds`, 10ms 프레임, -40dB). 정답을 VAD 출력으로 만들지 않음. segment가 WAV 길이를 넘으면 `ValueError`. manifest `group`은 독립 표본 단위
+  - 소음: `--noise-mode {legacy,stream}`, 기본 `legacy`(이전과 동일). `stream`은 음성 구간 RMS 기준 SNR, 항목별 seed(crc32), 꼬리 포함 전체에 소음
+  - 시각: `paced_chunks(on_start)`로 t0를 얻음. 이상적 재생 시계는 t0 + 스트림 초. 스트림 위치(초)와 perf_counter 시각을 구분
+  - 매칭: `match_outcomes`가 겹침 기준으로 매칭. 상태는 ok/missed/lost(큐 드롭·미완료)/empty/stt_failed/translation_failed/measurement_error이며 모두 평가 분모에 포함. 실패에는 지연값을 넣지 않음(None). 음수 지연은 클램프 없이 `measurement_error`
+  - 지표: `end_to_result` = 결과 준비 − 실제 음성 종료(overlay 출력 미포함, 보고서와 `latency_definition`에 명시), `vad_wait_stream`(계산 미포함, 스트림 위치 기준), `vad_wait_wall`(perf_counter 기준 release 시각), `vad_wait_vad_judged`
+  - 강제 분할(forced)과 merge 단위는 일반 지연 분포 통계(`outcome_latency`)에서 빼고 따로 보고
+  - 달성률: `under_1s_rate`는 분모=전체 평가 단위, 분자=ok이면서 1초 미만인 모든 단위. `under_1s_success_rate`는 ok·forced 아님·merge 아님 단위 기준. `under_1s_by_kind`는 normal/forced/merged별 비율(forced이면서 merged인 단위는 양쪽에 모두 셈)
+  - 통계: 항목별로 반복의 중앙값을 먼저 구한 뒤 집계. group 재표집 bootstrap 95% CI(B=1000, seed 0)와 `ci_groups` 보고
+  - split: eff = ceil(min_silence_ms/32)*32 ms. 휴지가 eff−100 ms 이하이면 (i), eff−100 < 휴지 < eff이면 보호 구간(평가 제외, 별도 기록), eff 이상이면 (ii)이며 (ii)는 휴지 길이별 비율로 봄
+  - 그 외 보고: merge, 놓친 발화, 오탐과 비음성 1분당 오탐, `no_truth_units`, VadStats·SilenceGate 통계, `effective_min_silence_ms`, `neg_threshold`, `block_frames`
+  - v1 `summary["latency"]`는 보존. **v1 결과(과거 DEVLOG 수치)와 직접 비교하지 않는다**
+  - realtime 레코드의 항목 배정이 구간 중점 방식에서 겹침 방식으로 바뀜(겹침이 없는 release는 기존 중점 방식). 항목별 WER 귀속이 과거와 다를 수 있음
+- 테스트: `tests/test_vad_segmenter.py`, `tests/test_integration.py`, `tests/test_benchmark.py`
+
+### 문제 해결 기록
+- 방식: qa-engineer가 TDD로 실패 테스트를 먼저 작성하고, software-engineer가 구현. 스킬은 qa-engineer가 test-driven-development·verification-before-completion을 사용, software-engineer는 systematic-debugging 지침을 받았고 CTO는 verification-before-completion을 사용
+- 독립 리뷰에서 높음 1건: v2 summary의 `"latency"` 키가 v1 키와 충돌해 `--realtime` 보고서 출력에서 `KeyError`가 발생. 수정함 (v1 `summary["latency"]`는 보존)
+- 그 외 중간 3건, 낮음 다수가 있었고 모두 수정. 재리뷰 결과 병합 차단 사유 없음
+- merged 단위: 음수 지연 분류에서 merged를 예외로 두는 처리를 넣었다가 철회. 현재는 merged 단위도 음수 지연이면 `measurement_error`이며 예외가 아님
+- 테스트 설정 오류: 강제 분할 경계를 잘못 잡은 테스트 설정을 바로잡음
+  - 설정: `max_speech_seconds=1.0`이면 31프레임(0.992초)마다 강제 분할되어 분할 지점이 0.992/1.984/2.976/3.968초가 됨
+  - 원인: 3.5초에 끝나는 발화는 무음 480 ms 판정이 약 4.0초에 나옴. 그보다 먼저 3.968초에서 강제 분할되므로 마지막 조각도 기존 제품 로직대로 forced가 됨
+  - 조치: 테스트의 발화 길이를 3.2초로 바꿈. 이때 무음 판정은 약 3.68초. 제품 코드는 변경하지 않음
+  - 참고: 실제 발화가 강제 분할 직전에 끝나면 forced로 분류되는 경우가 있음
+
+### 검증 상태
+- [실측] 변경 전 307 passed, 20 skipped. 변경 후 381 passed, 20 skipped (새 테스트 74개)
+- [미검증] 실모델 테스트는 실행하지 않음. 실모델 측정, 데스크톱 기준값 측정도 하지 않음
+- [예상] 남은 낮음 항목: segment 길이 검사에 허용 오차가 없어 리샘플링된 WAV에서 오거부할 수 있음, 마지막 구간만 놓친 부분 누락을 구분하지 않음
+
+### 사용자 결정 (2026-12-15)
+- false split 5%는 (i)에 적용하고 100 ms 보호 구간을 둔다. 보호 구간 사례는 별도 기록. (ii)는 휴지 길이별 분할 비율과 번역 문맥 손실로 평가
+- H1은 보조 지표로 바꾼다. 주 목표는 실제 음성 종료 기준 VAD 평균 대기 350 ms 이하
+- E1은 A(VAD 단독) / B(A에서 실제 분할된 음성의 STT 정확도) / C(Baseline과 최종 후보 1~2개의 실시간 통합)로 진행. 실행은 미승인
+- [예상] H1 근거: 500→512 ms, 250→256 ms로 둘 다 블록(32 ms) 배수라 깨끗한 조건에서 차이가 약 256 ms로 거의 결정적
+- [예상] E1 비용: 기존 24회 방식 약 4.4~5.2시간, A/B/C 방식 약 2~2.5시간
+
+### 다음 단계 (미승인·미구현, 2단계 이후)
+- SilenceGate `lead_blocks` 고정 문제 (block 2/1 실험의 교란 변수), overlay 출력 시각 계측, Silero 워밍업
+- 실모델 측정, 데스크톱 기준값 측정, E1 실행

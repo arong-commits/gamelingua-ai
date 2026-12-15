@@ -1,5 +1,6 @@
 """StreamingSegmenter tests with a fake classifier (energy-based, no AI model)."""
 import numpy as np
+import pytest
 
 from gamelingua.audio.vad import FRAME_SAMPLES, StreamingSegmenter
 from gamelingua.config import Config
@@ -125,3 +126,41 @@ def test_speech_after_long_silence_following_forced_split_is_found():
     out = feed(StreamingSegmenter(SPLIT_CFG, EnergyClassifier()), audio, 480)
     assert len(out) == 3
     assert 5.3 < out[-1].start_time <= 5.5 and out[-1].end_time >= 6.0
+
+
+# --- release_stream_time: stream position where the VAD block that emitted an utterance ended ---
+def _cfg_with_pad(pad_ms):
+    return Config(vad_min_silence_ms=480, vad_min_speech_ms=256, vad_pad_ms=pad_ms, vad_block_frames=4)
+
+
+def test_release_stream_time_is_block_aligned_and_not_before_speech_end():
+    out = feed(StreamingSegmenter(CFG, EnergyClassifier()), AUDIO, 480)
+    block_seconds = CFG.vad_block_frames * FRAME_SAMPLES / 16000
+    assert len(out) == 2
+    for utt in out:
+        assert utt.release_stream_time is not None
+        blocks = utt.release_stream_time / block_seconds
+        assert blocks == pytest.approx(round(blocks), abs=1e-6)
+        assert utt.release_stream_time >= utt.speech_end_time - 1e-9
+
+
+def test_release_stream_time_does_not_depend_on_padding():
+    results = []
+    for pad_ms in (0, 96, 192):
+        out = feed(StreamingSegmenter(_cfg_with_pad(pad_ms), EnergyClassifier()), AUDIO, 480)
+        assert all(u.release_stream_time is not None for u in out)
+        results.append([(round(u.speech_end_time, 6), round(u.release_stream_time, 6)) for u in out])
+    assert results[0] == results[1] == results[2]
+
+
+def test_release_stream_time_of_flushed_utterance_is_end_of_padded_stream():
+    seg = StreamingSegmenter(CFG, EnergyClassifier())
+    out = feed(seg, make_audio([(1, False), (1, True)]), 480)  # speech runs until the stream ends
+    assert len(out) == 1
+    assert out[0].release_stream_time == pytest.approx(seg.stats.frames * FRAME_SAMPLES / 16000)
+
+
+def test_release_stream_time_is_set_before_the_utterance_is_queued():
+    q = BoundedQueue("speech_queue", 10)
+    feed(StreamingSegmenter(CFG, EnergyClassifier(), out_queue=q), AUDIO, 480)
+    assert q.get().release_stream_time is not None
