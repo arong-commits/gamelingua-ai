@@ -297,6 +297,19 @@
 - 이유: Papi et al. 2025 §5 권고 "계산 미포함 지연은 항상 보고"(`docs/RESEARCH_DAY6.md` 5절). 단계마다 측정 가능한 값이 다름
 - 트레이드오프: A단계 판정에는 VAD 계산과 청크 도착 지연이 빠짐. 그래서 C단계 `vad_wait_wall`로 확인함
 
+### 44. 측정 무결성: 상태와 진단의 분리 (2026-12-18)
+- 문제: `status: ok`는 마지막 release가 처리됐다는 뜻일 뿐이라 말끝 잘림·앞 조각 실패가 성공으로 보임. 음수 지연은 시계 오류와 조기 release가 `measurement_error` 하나에 섞임. false split은 문장 안의 강제 분할까지 세어 5% 판정(결정 42)을 왜곡할 수 있음
+- 선택: 기존 status와 주요 지표는 그대로 두고 진단 필드와 `integrity` 요약을 추가
+  - `vad_end_early`(VAD 추정 종료가 정답보다 이름)와 `stt_input_truncated`(STT에 넣은 오디오가 정답 종료 전에 끝남)를 따로 기록. 허용 오차 42 ms = VAD 1프레임 32 ms + 에너지 정답 1프레임 10 ms. 부호 있는 원값(`vad_end_offset`, `stt_end_offset`)도 저장
+  - `ok_intact`는 ok이면서 위 두 플래그, 조각 실패, 누락 구간, 부등식 위반이 모두 없는 단위. `vad_end_early`는 오디오 손실의 증거는 아니지만(padding이 살릴 수 있음) 말끝 잘림 의심을 정상 성공으로 세지 않기 위해 보수적으로 제외
+  - 부등식: I1 `vad_wait_vad_judged >= 0`, I2 `emitted_at - t0 >= release_stream_time`(허용 33 ms = flush zero-padding 최대 1프레임 + 시계·sleep 지터 1 ms. 전제: 청크를 t0부터 실시간 속도로, deadline 이전에 내보내지 않음), I3 `ready_at >= emitted_at`. I1 위반 → `code_bug`, I2·I3 위반 → `timing_mapping`, 위반 없이 `vad_wait_stream < 0` → `release_before_truth_unresolved`
+  - false split: 문장 안의 분할은 휴지 분할로 세지 않음. 단, 무음이 문장 안에서 끝났더라도 다음 release가 휴지 이후에 시작하면 경계가 휴지에 있으므로 계속 셈
+  - 정답 길이 허용 오차 1 sample(62.5 µs). 리샘플 길이 반올림 오차(0.5 sample 이하)만 흡수
+- 대안: 의심 단위를 실패 status로 변경, 음수 지연 클램프·제외, 허용 오차 1 ms
+- 이유: status 의미를 바꾸면 과거 v2 달성률과 정의가 달라짐(별도 승인 사항). 정답이 늦은 것과 VAD가 이른 것은 같은 관측값을 만들므로 원인을 단정하지 않음. 큰 허용 오차는 manifest 오류를 숨김
+- 트레이드오프: I2 위반이 있어도 지연이 모두 양수면 status는 `ok`로 남음(`integrity`에서만 보임). `measurement_version`은 2 그대로지만 `split.splits/rate`와 결과가 없는 반복의 WER 분모가 달라짐. `summary.integrity` 키가 있으면 이 변경 이후의 보고서임
+- → 결정 43의 "조기 종료로 인한 음수 지연과 시계 오류의 구분"에 대한 후속
+
 ### 미정 (측정·비교 후 기록 예정)
 - 상업 배포용 번역 모델 (M2M100 등, `sentencepiece` 추가 여부). 프로토타입용 모델은 결정 18에서 선정 완료
 - VAD 임계값·무음 시간 최종값 (실제 게임 음성 샘플로 튜닝)
