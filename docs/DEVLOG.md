@@ -1002,3 +1002,34 @@ DAY 7 측정 개선 1단계. `docs/VAD_EXPERIMENT_PLAN.md` §2의 편향 3가지
 - `Nice.` → "예쁘네요": 게임 문맥 오역
 - 번역문 앞의 불필요한 하이픈 출력 (`- 예쁘네요`, `- 고마워요`)
 - 게임 용어 보존 및 문체 일관성 개선 (예: rifle → "총", 존댓말·반말 혼용)
+
+## 2026-12-18 - DAY 7-2 U1: 측정 무결성 (`feature/measurement-integrity`)
+
+벤치마크 코드만 변경했다. 제품 코드, SilenceGate는 변경하지 않음. 결정은 DECISIONS 44.
+
+### 변경 내용
+- `src/gamelingua/benchmark/run.py`
+  - false split 과다 집계 수정: 문장 안의 강제 분할과 문장 안에서 끝난 분할을 휴지 분할로 세지 않음. 후자는 `intra_segment_splits`로 따로 집계
+  - 평가 단위별 진단 추가: 말끝 잘림, STT 입력 잘림, 조각 실패, 맞힌 구간 수, 정답 출처, 부등식 위반, `error_cause`
+  - summary `integrity` 추가 (`ok_intact`, `under_1s_intact_rate` 등)
+  - WER: `--repeat` 횟수를 분모 기준으로 사용. 결과가 하나도 없는 반복은 삭제 오류로 계산
+  - manifest 정답 구간 길이 검사에 1 sample 허용 오차
+  - `format_report`의 버전 검사를 `== 2`에서 2 이상으로 변경 (기록하는 값은 2 그대로)
+- `tests/test_benchmark.py`: 테스트 63개 추가. 기존 테스트 변경 없음
+
+### 호환성
+- 변경하지 않음: status 판정, `status_counts`, `under_1s_rate`, `under_1s_success_rate`, `outcome_latency` 대상, v1 키, 음수 지연 원값
+- 값이 달라질 수 있음: `split.splits`/`rate`(해당 분할이 있는 경우), WER(결과가 없는 반복이 있는 경우). 이 변경 이전 v2 보고서와 두 값을 직접 비교하지 않는다
+
+### 문제 해결 기록
+- 방식: qa-engineer RED → software-engineer GREEN → code-reviewer 독립 리뷰 → RED 추가 → 수정 → 재리뷰
+- 1차 리뷰 Blocker: 1차 구현은 "무음이 이전 문장 안에서 끝난 release"를 무조건 건너뛰어, 다음 release가 휴지 뒤에 시작하는 **진짜 false split이 어느 통계에도 잡히지 않았다.** 당시 테스트는 모두 통과하고 있었음. 재현 테스트를 먼저 추가한 뒤 다음 release의 시작 위치를 조건에 넣어 수정
+- 같은 리뷰 Minor: 다음 문장 안에서 잘린 강제 분할을 휴지 분할로 세던 문제 수정, VAD에서 나올 수 없는 시각을 쓰던 테스트 입력 교체
+
+### 검증 상태
+- [실측] 변경 전 381 passed, 20 skipped. 변경 후 444 passed, 20 skipped (전체 1회, 82.22초)
+- [미검증] 실제 모델로 새 진단 필드를 실행하지 않음. 벤치마크 재실행 없음. manifest `segments`가 있는 실제 데이터로 false split 판정을 확인하지 않음
+
+### 남은 항목 (미착수)
+- U2 후보: 부등식 위반이 있는 `ok`의 status 처리, 정답 출처별 허용 오차와 집계 분리, `measurement_error` 판정의 float epsilon, merge 발화의 WER 이중 계상
+- 진단 범위 밖: final release가 ok가 아닌 단위에는 부등식 검사를 하지 않음

@@ -33,7 +33,7 @@ import numpy as np
 
 from gamelingua.audio.capture_cli import memory_mb
 from gamelingua.audio.preprocess import STT_SAMPLE_RATE, AudioError, read_wav, to_stt_format
-from gamelingua.audio.vad import SileroClassifier, StreamingSegmenter, Utterance
+from gamelingua.audio.vad import FRAME_SECONDS, SileroClassifier, StreamingSegmenter, Utterance
 from gamelingua.benchmark.probe import WhisperProbe
 from gamelingua.benchmark.wer import edge_errors, word_errors
 from gamelingua.config import load_config
@@ -52,6 +52,13 @@ LATENCY_DEFINITION = (
     "rendering is not included. vad_wait_stream = release stream position - true speech end; "
     "vad_wait_wall = queue put time - ideal arrival of the true speech end; vad_wait_vad_judged = "
     "release stream position - VAD-judged speech end. Truth comes from the clean source, not the VAD.")
+FLOAT_EPSILON = 1e-6
+# An end counts as early only beyond one VAD frame plus one 10 ms frame of the energy ground truth.
+TRUTH_END_TOLERANCE = FRAME_SECONDS + 0.010
+# Invariant I2: flush zero-padding (at most one VAD frame) plus 1 ms of clock / sleep jitter.
+WALL_BEFORE_STREAM_TOLERANCE = FRAME_SECONDS + 0.001
+# A manifest segment may end one output sample after the resampled audio (rounding of the length).
+TRUTH_LENGTH_TOLERANCE = 1 / STT_SAMPLE_RATE
 
 
 def load_manifest(path) -> list:
@@ -133,7 +140,7 @@ def speech_bounds(audio, frame_ms=10, threshold_db=-40.0):
 def truth_segments(item, clean_audio):
     """Ground-truth speech intervals (seconds in the file) and where they came from."""
     if item.get("segments"):
-        if item["segments"][-1]["end"] > len(clean_audio) / STT_SAMPLE_RATE:
+        if item["segments"][-1]["end"] > len(clean_audio) / STT_SAMPLE_RATE + TRUTH_LENGTH_TOLERANCE:
             raise ValueError(f"item '{item['id']}': a segment ends after the end of the wav file")
         return [(s["start"], s["end"]) for s in item["segments"]], "manifest"
     bounds = speech_bounds(clean_audio)
@@ -270,17 +277,82 @@ def match_outcomes(truth_items, releases, t0, effective_min_silence_ms):
                    "status": "missed", "forced": any(releases[i]["forced_split"] for i in mine),
                    "merged": any(i in merged for i in mine),
                    "merge_keys": [[t["repeat"], releases[i]["start_time"]] for i in mine if i in merged],
-                   **dict.fromkeys(LATENCY_NAMES)}
-        if finals:
-            r = releases[max(finals, key=lambda i: releases[i]["start_time"])]
+                   **dict.fromkeys(LATENCY_NAMES),
+                   **dict.fromkeys(("vad_end_offset", "stt_end_offset", "vad_end_early", "stt_input_truncated")),
+                   "fragment_failures": {}, "segments_total": len(t["segments"]),
+                   "segments_hit": _segments_hit(t, [releases[i] for i in mine]),
+                   "truth_source": t.get("source"), "invariant_violations": [], "error_cause": None}
+        final = max(finals, key=lambda i: releases[i]["start_time"]) if finals else None
+        # A failed piece before the final release does not change the status, so count it separately.
+        for i in mine:
+            status = releases[i]["status"]
+            if i != final and status != "ok":
+                outcome["fragment_failures"][status] = outcome["fragment_failures"].get(status, 0) + 1
+        if final is not None:
+            r = releases[final]
             outcome["status"] = r["status"]
+            # Signed, unclamped. VAD-judged end and end of the audio given to STT are different things.
+            outcome["vad_end_offset"] = r["speech_end_time"] - last_end
+            outcome["stt_end_offset"] = r["end_time"] - last_end
+            outcome["vad_end_early"] = outcome["vad_end_offset"] < -TRUTH_END_TOLERANCE
+            outcome["stt_input_truncated"] = outcome["stt_end_offset"] < -TRUTH_END_TOLERANCE
             if r["status"] == "ok":
                 outcome.update(_latencies(r, t0, last_end))
                 if any(outcome[n] is not None and outcome[n] < 0 for n in LATENCY_NAMES):
                     outcome["status"] = "measurement_error"   # values are kept as measured
+                outcome["invariant_violations"] = _invariant_violations(r, t0)
+                outcome["error_cause"] = _error_cause(outcome)
         outcomes.append(outcome)
         gaps += _pause_gaps(t, releases, effective_min_silence_ms)
     return outcomes, gaps, false_triggers
+
+
+def _segments_hit(t, releases) -> int:
+    """How many truth segments were reached by the speech of at least one ok release."""
+    def reaches(r, start, end):
+        return (r["status"] == "ok" and r["start_time"] < end and r["end_time"] > start
+                and (r["speech_end_time"] or 0.0) > start)
+    return sum(any(reaches(r, t["offset"] + s, t["offset"] + e) for r in releases) for s, e in t["segments"])
+
+
+def _invariant_violations(r, t0) -> list:
+    """Orderings of the recorded times that must hold for an ok release. Names of the broken ones.
+
+    I1 vad_judged_negative: release_stream_time >= speech_end_time (both stream time), within
+        FLOAT_EPSILON.
+    I2 wall_before_stream: emitted_at - t0 >= release_stream_time, within
+        WALL_BEFORE_STREAM_TOLERANCE. Premises: chunks are fed from t0 at real-time speed and never
+        before their deadline (paced_chunks); emitted_at and t0 come from the same perf_counter.
+        release_stream_time can be up to one frame ahead of the real audio (flush zero-padding).
+    I3 result_before_release: ready_at >= emitted_at (same perf_counter), within FLOAT_EPSILON.
+    """
+    def below(a, b, tolerance):
+        return a is not None and b is not None and a - b < -tolerance
+
+    emitted = r["emitted_at"]
+    violations = []
+    if below(r["release_stream_time"], r["speech_end_time"], FLOAT_EPSILON):
+        violations.append("vad_judged_negative")
+    if below(None if emitted is None else emitted - t0, r["release_stream_time"], WALL_BEFORE_STREAM_TOLERANCE):
+        violations.append("wall_before_stream")
+    if below(r["ready_at"], emitted, FLOAT_EPSILON):
+        violations.append("result_before_release")
+    return violations
+
+
+def _error_cause(outcome):
+    violations = outcome["invariant_violations"]
+    if "vad_judged_negative" in violations:
+        return "code_bug"
+    if violations:
+        return "timing_mapping"
+    if outcome["status"] != "measurement_error":
+        return None
+    stream_wait = outcome["vad_wait_stream"]
+    # Released before the true end: an early VAD cut or a wrong truth label; we cannot tell which.
+    if stream_wait is not None and stream_wait < 0:
+        return "release_before_truth_unresolved"
+    return "unresolved"
 
 
 def _latencies(r, t0, truth_end) -> dict:
@@ -298,17 +370,32 @@ def _pause_gaps(t, releases, effective_ms) -> list:
     """For each pause inside one item: did the VAD split there? (gap category i / guard / ii)"""
     ordered = sorted(releases, key=lambda r: r["start_time"])
     segs = [(t["offset"] + s, t["offset"] + e) for s, e in t["segments"]]
-    gaps, eps = [], 1e-6
+    gaps, eps = [], FLOAT_EPSILON
     for (prev_start, prev_end), (next_start, next_end) in zip(segs, segs[1:]):
-        first = next((i for i, r in enumerate(ordered) if r["speech_end_time"] is not None
-                      and prev_start < r["speech_end_time"] <= next_start), None)
+        first, intra_split = None, False
+        for i, r in enumerate(ordered):
+            speech_end = r["speech_end_time"]
+            if speech_end is None or not prev_start < speech_end <= next_start:
+                continue
+            if r["forced_split"]:
+                # Length cut inside the previous or the next segment, not in the pause.
+                if r["end_time"] < prev_end - FRAME_SECONDS or r["end_time"] > next_start + FRAME_SECONDS:
+                    continue
+            elif (speech_end + effective_ms / 1000 <= prev_end + eps
+                  and i + 1 < len(ordered) and ordered[i + 1]["start_time"] < prev_end):
+                # Released and restarted before the pause began: split inside the segment.
+                # If the next release starts later, the boundary is in the pause (kept as `first`).
+                intra_split = True
+                continue
+            first = i
+            break
         split = (first is not None and first + 1 < len(ordered)
                  and ordered[first + 1]["start_time"] < next_end)
         gap_ms = (next_start - prev_end) * 1000
         category = ("i" if gap_ms <= effective_ms - 100 + eps
                     else "ii" if gap_ms >= effective_ms - eps else "guard")
         gaps.append({"item": t["id"], "repeat": t["repeat"], "gap_ms": gap_ms,
-                     "category": category, "split": split})
+                     "category": category, "split": split, "intra_segment_split": intra_split})
     return gaps
 
 
@@ -354,8 +441,8 @@ def run_realtime(items, config, recognizer, translator, repeat, classifier_facto
             paced_chunks(stream, chunk_samples, arrivals, on_start=t0.append), config, recognizer,
             translator, classifier=gate, speech_end_clock=arrivals.time_of, keep_release_log=True)
         truth_items = [{"id": item["id"], "group": item.get("group") or item["id"], "offset": float(off),
-                        "segments": segs, "repeat": run}
-                       for item, off, (segs, _) in zip(audio_items, offsets, truths) if segs]
+                        "segments": segs, "source": source, "repeat": run}
+                       for item, off, (segs, source) in zip(audio_items, offsets, truths) if segs]
         meas["no_truth_units"] += sum(1 for segs, _ in truths if not segs)
         by_start = {s.start_time: s for s in result.segments}
         releases = [dict(r, status=by_start[r["start_time"]].status if r["start_time"] in by_start else "lost",
@@ -425,6 +512,38 @@ def _item_medians(outcomes, name, forced):
     return {item: (group, float(np.median(v))) for (item, group), v in values.items()}
 
 
+def _integrity_summary(outcomes) -> dict:
+    """Diagnostics next to the status counts: an ok status does not mean the speech was kept whole."""
+    def intact(o):
+        return (o["status"] == "ok" and not o["vad_end_early"] and not o["stt_input_truncated"]
+                and not o["fragment_failures"] and o["segments_hit"] == o["segments_total"]
+                and not o["invariant_violations"])
+
+    def per_unit(count):
+        return count / len(outcomes) if outcomes else None
+
+    causes, violations = {}, {}
+    for o in outcomes:
+        if o["error_cause"]:
+            causes[o["error_cause"]] = causes.get(o["error_cause"], 0) + 1
+        for name in o["invariant_violations"]:
+            violations[name] = violations.get(name, 0) + 1
+    kept = [o for o in outcomes if intact(o)]
+    fast = [o for o in kept if o["end_to_result"] is not None and o["end_to_result"] < 1.0]
+    return {"units": len(outcomes),
+            "ok": sum(o["status"] == "ok" for o in outcomes),
+            "ok_intact": len(kept),
+            "ok_intact_rate": per_unit(len(kept)),
+            "under_1s_intact_rate": per_unit(len(fast)),
+            "vad_end_early": sum(o["vad_end_early"] is True for o in outcomes),
+            "stt_input_truncated": sum(o["stt_input_truncated"] is True for o in outcomes),
+            "with_fragment_failures": sum(bool(o["fragment_failures"]) for o in outcomes),
+            "with_missing_segments": sum(o["segments_hit"] < o["segments_total"] for o in outcomes),
+            "ok_with_invariant_violations": sum(o["status"] == "ok" and bool(o["invariant_violations"])
+                                                for o in outcomes),
+            "error_causes": causes, "invariant_violations": violations}
+
+
 def summarize_outcomes(outcomes, gaps, false_triggers, non_speech_seconds) -> dict:
     """Aggregate match_outcomes results. Repeats of one item count as one sample (median first)."""
     counts = {s: 0 for s in STATUSES}
@@ -464,7 +583,8 @@ def summarize_outcomes(outcomes, gaps, false_triggers, non_speech_seconds) -> di
     for category in ("i", "guard", "ii"):
         chosen = [g for g in gaps if g["category"] == category]
         n_split = sum(g["split"] for g in chosen)
-        split[category] = {"gaps": len(chosen), "splits": n_split, "rate": n_split / len(chosen) if chosen else None}
+        split[category] = {"gaps": len(chosen), "splits": n_split, "rate": n_split / len(chosen) if chosen else None,
+                           "intra_segment_splits": sum(bool(g.get("intra_segment_split")) for g in chosen)}
     by_gap = {}
     for g in gaps:
         if g["category"] == "ii":
@@ -484,6 +604,7 @@ def summarize_outcomes(outcomes, gaps, false_triggers, non_speech_seconds) -> di
         "under_1s_by_kind": by_kind,
         "under_1s_success_rate": rate(success),
         "split": split,
+        "integrity": _integrity_summary(outcomes),
         "merges": len({tuple(k) for o in outcomes for k in o["merge_keys"]}),
         "missed": counts["missed"],
         "false_triggers": len(false_triggers),
@@ -491,7 +612,7 @@ def summarize_outcomes(outcomes, gaps, false_triggers, non_speech_seconds) -> di
     }
 
 
-def summarize(items, records, measurement=None) -> dict:
+def summarize(items, records, measurement=None, repeat=None) -> dict:
     summary = {name: describe(r.get(name) for r in records) for name in METRICS}
     diagnosed = [r for r in records if r.get("diagnostics")]
     retried = [r for r in diagnosed if r["diagnostics"]["fallback_attempts"]]
@@ -510,7 +631,9 @@ def summarize(items, records, measurement=None) -> dict:
     for item in items:
         if not item.get("reference"):
             continue
-        for run in sorted({r["repeat"] for r in records}):
+        # With `repeat`, a run that produced no record at all still counts (as deletions).
+        runs = range(repeat) if repeat is not None else sorted({r["repeat"] for r in records})
+        for run in runs:
             heard = " ".join(r["en"] for r in records if r["item"] == item["id"] and r["repeat"] == run)
             e, n = word_errors(item["reference"], heard)
             errors, words = errors + e, words + n
@@ -556,7 +679,7 @@ def format_report(report) -> str:
     wer = summary["wer"]
     lines.append("WER: n/a (no reference)" if wer is None else
                  f"WER: {100 * wer['value']:.1f}% ({wer['errors']} errors / {wer['reference_words']} words)")
-    if summary.get("measurement_version") == 2:
+    if (summary.get("measurement_version") or 0) >= 2:
         e2r = (summary["outcome_latency"] or {}).get("end_to_result")
         lines.append("end_to_result (overlay not included): " + (
             "n/a" if not e2r else f"p50 {e2r['p50']:.2f}s, 95% CI {e2r['ci95'][0]:.2f}-{e2r['ci95'][1]:.2f}s "
@@ -569,6 +692,8 @@ def format_report(report) -> str:
                      f"merged {summary['merged_units']}, no truth {summary['no_truth_units']}")
         lines.append(f"split: {summary['split']}, merges {summary['merges']}, "
                      f"false triggers {summary['false_triggers']}")
+        if summary.get("integrity"):    # reports written before this key existed do not have it
+            lines.append(f"integrity: {summary['integrity']}")
     if wer and "first_word_losses" in wer:
         lines.append(f"first/last word losses: {wer['first_word_losses']} / {wer['last_word_losses']}")
     if report["queues"]:
@@ -693,7 +818,7 @@ def main(argv=None) -> int:
         "noise_mode": args.noise_mode if args.realtime else "legacy",   # stream applies to --realtime only
         "records": records,
         "queues": queues,
-        "summary": summarize(items, records, measurement=measurement),
+        "summary": summarize(items, records, measurement=measurement, repeat=args.repeat),
         "measurement": measurement or None,   # per item outcomes, pause gaps, false triggers (no text)
         "resources": {"seconds": wall, "cpu_cores": cpu / wall if wall else 0.0,
                       "memory_loaded_mb": round(loaded[0]) if loaded else None,
