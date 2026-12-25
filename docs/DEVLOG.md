@@ -1033,3 +1033,98 @@ DAY 7 측정 개선 1단계. `docs/VAD_EXPERIMENT_PLAN.md` §2의 편향 3가지
 ### 남은 항목 (미착수)
 - U2 후보: 부등식 위반이 있는 `ok`의 status 처리, 정답 출처별 허용 오차와 집계 분리, `measurement_error` 판정의 float epsilon, merge 발화의 WER 이중 계상
 - 진단 범위 밖: final release가 ok가 아닌 단위에는 부등식 검사를 하지 않음
+
+## 2026-12-25 - DAY 7-2 U2a: 측정 판정 기준 (`feature/measurement-criteria`)
+
+벤치마크 코드(`src/gamelingua/benchmark/run.py`)와 테스트만 변경했다. 제품 코드와 기본 설정은 변경하지 않음. 결정은 DECISIONS 45. U2a만 승인됨(U2b, U3~U5, 실모델 실행, 데이터 생성, commit·push 제외).
+
+### 변경 내용
+- `src/gamelingua/benchmark/run.py`
+  - 보고서에 `measurement_revision: 2` 추가 (`measurement_version`은 2 유지)
+  - `summary["judgment"]`: `run_validity`(`truth_complete`, `stream_valid`, `wall_valid`, `reasons`), `vad_wait_stream`(`official`, `non_early`, `vad_judged_mean`, 단위 카운트들, `official_share`, `negative_stream_units`, `pass`), `wall`(`record_only`), `false_split_i`(`independent_groups`, `split_groups`, `rate`, `upper95`, `unobserved_groups`, `unobserved_gaps`, `verdict`), `definition`, `scope_note`
+  - `integrity` 신규 키: `ok_covered`, `ok_covered_rate`, `under_1s_covered_rate`, `merged_units`, `ok_merged`. merged 단위는 intact 계열에서 제외
+  - `summary["stream_wer"]`, `wer_non_inferior`, `binomial_upper_95`, gap의 group·observed 키 추가
+- `tests/test_benchmark.py`: U2a 테스트 추가. 옛 동작을 고정한 테스트 1건(`..._only_observed_gaps_of_a_mixed_group_are_the_sample`)은 새 규칙에 맞게 수정(미관측 split gap 케이스를 split=False로)
+- `docs/DECISIONS.md` 45, `docs/VAD_EXPERIMENT_PLAN.md` §7·§8·§9 갱신
+
+### 판정 규칙 요약
+- 350 ms `pass`: 게이트 무효 또는 official 0건 → None, official 평균 > 0.35 → False, non_early 0건 → None, 음수 stream 단위가 있으면 None, 그 외 non_early 평균 ≤ 0.35이면 True. 음수 지연 원값은 보존
+- false split verdict: invalid → no_data → fail(비율 > 5%) → pass(상한 ≤ 5%, `unobserved_gaps` 0) → inconclusive. group 단위 독립 표본
+- 시간 오류 게이트: I1 또는 정답 없음 → stream·wall 무효, I2/I3 → wall만 무효. `status` 불변
+
+### 문제 해결 기록
+- 방식: TDD RED → GREEN → code-reviewer·performance-engineer 독립 검토 → 수정
+- Code Reviewer Blocker 2건: 미검출 gap이 "분할 없음" 표본으로 집계됨, false split verdict가 run 게이트를 무시함. Major: 반복이 WER 참조 100단어를 부풀림 등 → 수정
+- Performance Engineer Blocker 1건: STT 실패 뒤에 가려진 false split이 pass가 될 수 있었음. split은 VAD 사건이므로 STT 결과와 무관하게 세도록 수정. Major: wall 오류가 stream 모집단을 바꿈, isolated WER의 100단어 우회, 범위 표시 → 수정
+- 두 번째 수정 라운드는 테스트로만 검증했고 리뷰어 재검토는 하지 않음 [미검증: 재검토 없음]
+
+### 검증 상태
+- [실측] 전체 일반 회귀 573 passed, 20 skipped (실모델 테스트 skip 20은 이전과 동일). 환경 변수 해제·오프라인. 이전 기준 444 passed, 20 skipped
+- [미검증] 실모델·벤치마크·장치 미실행. 실제 데이터로 판정 블록을 확인하지 않음
+
+### 알려진 한계·미해결
+- A단계(VAD 단독) 경로 미구현(U2b): 이번 350 ms 판정은 realtime·STT/번역 성공 단위만 포함하며 E1-A 판정에 아직 쓸 수 없음
+- 커버리지 하한 없음(예: ok 1건·missed 99건이어도 pass True 가능, 개수는 보고): PO 결정 필요
+- group 수가 적으면 CI 의미가 약함(최소 group 수 미정). I1 검사는 최종 ok release에서만. 0.35 경계 비교에 epsilon 없음
+- `end_to_overlay` 미구현이라 1초 판정은 기록용(결정 43)
+- `ok_intact`, `ok_intact_rate`, `under_1s_intact_rate`는 version 2 안에서 값이 바뀜(merged 제외): revision 2 이전 보고서와 직접 비교 금지. 수정된 WER·false split 지표도 과거 v2 결과와 직접 비교하지 않음
+- 합성 TTS 결과로 기본 설정을 바꾸지 않음. 합격은 "실제 음성 검증 단계 승격"이지 제품 설정 변경이 아님
+- 이월: U2b(A단계 경로), U3~U5(U4에서 짧은 휴지·독립 표본 확대)
+
+### 재리뷰 후 수정 (2026-12-25, 같은 브랜치)
+- PO 추가 결정: 미관측 category i gap이 있으면 false split inconclusive 수용, 350 ms 모집단은 STT 성공과 독립적으로 구성(U2b), E1-A 측정 커버리지 ≥ 95%(baseline보다 낮아지면 안 되고 미검출 증가 금지, 분자·분모는 U2b 구현 전 확정), 독립 group 30개 미만 bootstrap CI는 탐색적 표시(`MIN_CI_GROUPS` 구현은 U2b), B단계 WER은 paired group bootstrap CI 검토(U2b 이후), U4 휴지 후보 60·100·150·250·350·500·600 ms(group 구성·반복 수·적격 표본 수는 U4 설계에서 확정, group 단위 분할 발생률과 휴지 단위 분할률을 혼동하지 않음)
+- 독립 재리뷰 수정: `observed`를 padding이 아닌 speech 도달(`speech_end_time` > 구간 시작)로 판정(휴지가 padding 224 ms보다 짧은 U4 후보에서 미검출이 관측으로 집계되던 Major), `observed` 키 없으면 미관측, 보고서에 provisional (U2b)·`scope_note`·`e1_eligible=False` 표시, `official_share` 분자·분모를 항목 단위로 통일, 모든 release(조각·실패·false trigger)의 I1 검사를 `stream_valid`에 반영(`status`·`invariant_violations` 불변, 항목별 `release_i1_violations`), 350 ms 비교에 `FLOAT_EPSILON`, `unique_reference_words`는 WER 정규화 기준, 라벨("[wall invalid]", "stream invalid"), `split.i`는 legacy gap-level(`observed_gaps`·`unobserved_gaps` 추가)과 판정용 group-level(`level: "group"`) 구분, version ≥ 2이면 revision 줄 항상 출력, 음수 지연이 있으면 `pass` None 유지 + `raw_mean_incl_negative`·`raw_mean_over_target` 진단 표시
+- 문서-코드 일치 정정: 350 ms 모집단은 status ok 또는 `measurement_error`, forced·merged 아님, `vad_wait_stream` ≥ 0(`ok_covered`와 다름). 판정 순서: 게이트 무효·official 0건 → None, 음수 stream 단위 → None, official 평균 > 0.35(+epsilon) → False, non_early 0건 → None, non_early 평균 ≤ 0.35 → True. DECISIONS 45에 "(재리뷰 정정)"으로 반영
+- [실측] `tests/test_benchmark.py` 312 passed (software-engineer 보고, run-13, 이후 공백 1곳 수정). 위의 전체 회귀 573 passed·20 skipped는 이 수정 이전의 값이다. 수정 후 전체 일반 회귀는 아직 실행하지 않았다(재리뷰 후 1회 예정). 재리뷰 결과는 이 기록에 아직 없다
+- 남은 한계: A단계(VAD 단독) 경로 없음(U2b), 커버리지 하한 구현 없음(U2b), merged 제외의 하방 편향 원값 평균 보고 미구현, CI 탐색적 표시 미구현, paired WER bootstrap 미구현, group당 휴지 수·반복 수 미확정(U4)
+
+### 최종 재리뷰 후 수정 (2026-12-25, 같은 브랜치)
+- 최종 재리뷰(Code Reviewer, Performance Engineer) Major: 앞쪽 preroll(최대 pad 224 ms)로 release의 `start_time`이 미검출된 앞 구간 안까지 내려와 `observed`·`segments_hit`·`ok_covered`가 과대평가됨 → `_reaches`에 `start_time + pad_seconds < 구간 끝` 조건 추가(`match_outcomes(pad_seconds=0.0)`, `run_realtime`이 `ceil(vad_pad_ms/프레임 ms)×프레임 초` 전달). 구간 길이가 pad보다 짧은 정상 도달을 놓칠 수 있는 보수적 방향
+- 호환성: `segments_hit`·`with_missing_segments`·`ok_intact`·`ok_covered`가 U1/U2a 이전 대비 보수적 방향으로 바뀔 수 있음(speech 도달과 preroll 조건 추가)
+- 같이 수정: `pass_reason`(gate_invalid/negative_stream_units/no_data/target_missed/no_non_early/target_met)과 `official_mean_over_target` 추가. `wer_non_inferior`는 baseline·candidate에 `unique_reference_words`가 없으면 pass None
+- (최종 재리뷰 정정) 위 U2a 섹션의 "I1 검사는 최종 ok release에서만", "0.35 경계 epsilon 없음", "리뷰어 재검토 없음", "재리뷰 결과는 아직 없다"는 낡은 문구다. 현재는 모든 release의 I1 검사와 `FLOAT_EPSILON`이 적용되고, 재리뷰가 수행되어 위 Major를 수정했다. "커버리지 하한 없음"은 PO 결정(E1-A ≥ 95%, 구현은 U2b)으로 대체됨
+- 추가 알려진 한계(미해결, 이번 범위 밖): ① 분할 경계가 다음 구간 안으로 넘어가면(speech_end > next_start) 어느 휴지에도 잡히지 않아 split False가 되는 경로 — U4 전에 분류 규칙 결정 필요(회귀 아님) ② `observed`가 status ok를 요구해 STT 실패 뒤의 비분할이 미관측이 되고 미관측 split은 표본에 포함되어 fail 과다 판정 가능(보수적) ③ `official_share`는 항목 단위(any-repeat)라 U2b 커버리지 ≥ 95% 판정에 재사용하면 부풀려짐 ④ `negative_stream_units`가 모집단 밖 forced·merged까지 세어 pass를 None으로 만들 수 있음(보수적) ⑤ release 수준 I1 위반 건수 집계 키 없음 ⑥ 60~150 ms 휴지의 "실제 분할" 테스트 입력은 VAD 최소 무음 512 ms보다 짧은 합성 입력이라 판정 코드의 경계 동작만 검증
+- [실측] `tests/test_benchmark.py` 337 passed (software-engineer 보고, run-15, 이후 편집 없음). 전체 일반 회귀와 좁힌 재검토는 아직 없음 (좁힌 재검토는 아래에서 완료, 전체 회귀는 별도 기록)
+
+### 좁힌 재검토 후 정정 (2026-12-25)
+- 정정: 위 "구간 길이가 pad보다 짧은 정상 도달을 놓칠 수 있음"은 부정확하다. 실제 preroll이 잘린 경우(스트림 시작 직후, `_finish` 직후 deque 초기화 뒤 512~736 ms 휴지 뒤의 onset, forced 분할 뒤 조각)에 `start_time + pad`가 실제 speech 시작보다 늦게 잡혀 정상 도달을 놓칠 수 있다(보수적). 편향 크기가 min_silence·pad(E1 독립변인)에 따라 달라 U2b baseline 대비 커버리지 비교에 차등 편향 위험. 완화(코드 수정 아님): 파일 선행 무음 ≥ pad+1프레임, 첫 구간 ≥ 250 ms. 근본책은 release에 실제 onset 기록(`vad.py`/`stream.py`, 승인 파일 밖, U2b 후보)
+- 정정: pass 판정 순서에서 코드는 음수 stream 단위를 official 0건(no_data)보다 먼저 검사한다(위 "판정 순서" 서술 옆 정정). 둘 다 pass None이라 의미는 같다
+- 한계(미해결·PO 결정 필요): final release 선택(`start_time < last_end`)과 `_overlap`/false trigger 판정이 pad 없이 `start_time`을 써서, 정답 끝 뒤에 시작한 release가 preroll 겹침만으로 final이 되면 미검출 항목이 status ok가 되어 `missed_or_lost`에서 빠지고 다음 release가 휴지를 split=True로 센다. 350 ms 판정에 보수적. 수정하면 `status_counts`가 바뀌어 "status 의미 불변"과 충돌. Code Reviewer: Minor·U2b 이월, Performance Engineer: Major·한 줄 수정(`+ pad_seconds`). PO 결정 대기. `_overlap`이 preroll·뒤쪽 pad만 겹친 release를 false trigger에서 빼 오탐이 적게 집계되는 비보수적 방향도 있음
+- 한계: `wer_non_inferior`는 unique 값 동일 여부를 비교하지 않고 `min_words`는 baseline에만 적용. gate_invalid일 때 over 플래그가 신뢰 불가 데이터 기준으로 출력됨("untrusted" 라벨 미구현). `official_share` any-repeat 경고는 보고서 라벨에 없고 문서에만 있음. `_reaches`는 status ok를 요구해 A단계 커버리지에 그대로 쓸 수 없음 → U2b 커버리지는 VAD 탐지(실제 onset 기준)와 STT 입력 포함(preroll 오디오 포함) 두 지표로 나누도록 권고(Performance Engineer)
+- 검증 상태: 마지막 좁힌 재검토 완료(차단 사유 판단은 위 한계에서 갈림). 전체 일반 회귀는 실행 중이며 결과는 CTO가 별도로 기록한다
+
+### final release 선택 수정 (2026-12-25, PO 결정 선택지 1)
+- 위 "한계(미해결·PO 결정 필요): final release 선택…"은 PO 결정으로 수정 완료로 갱신한다(원문 유지). 문제: final 선택이 pad 없이 `start_time < last_end`로 판정해, 정답 끝 뒤에 시작한 release가 preroll(최대 224 ms) 겹침만으로 final이 되면 미검출 항목이 ok가 되어 `missed_or_lost`에서 빠짐(Performance Engineer Major, Code Reviewer Minor). 수정: `match_outcomes`의 `finals`에 `start_time + pad_seconds < last_end` 추가(`run_realtime`이 pad 전달, 기본 0.0). status 정의는 유지. `_overlap`과 split 판정에는 pad를 더하지 않음(`_finish`가 preroll을 비워 실제 분할의 둘째 release는 preroll이 잘려, pad를 더하면 실제 분할을 놓쳐 false split이 낙관적이 됨)
+- status_counts 호환성: pad 0.0(기본값, isolated 경로·과거 호출)은 모든 값 불변. `run_realtime` 경로에서만 이전에 ok였던 일부 항목이 missed로 바뀔 수 있고, `status_counts`·350 ms 모집단(official.count)·`missed_or_lost`·`under_1s_*`·`outcome_latency`·`ok_intact`·`ok_covered`가 보수적 방향으로 함께 움직임. revision 2 실모델 결과 파일이 저장소에 없어(Performance Engineer가 Grep으로 확인) revision은 2 유지. 이 수정 이전 개발 중 revision 2 출력, U1·pre-U1 보고서와 직접 비교 금지
+- 고정 pad 영향: preroll이 pad보다 짧게 잘린 정상 release(스트림 시작 직후, `_finish` 직후 512~736 ms 휴지 뒤 onset, forced 분할 뒤 조각)는 `start_time + pad`가 실제 onset보다 늦어, 마지막 구간이 약 224 ms보다 짧고 preroll이 잘린 정상 release가 final에서 탈락해 missed가 될 수 있음(보수적, missed로 보임). 은폐 방지: outcome `final_rejected_by_pad`, integrity `finals_rejected_by_pad`(진단 필드, 값 의미 불변). 영향 크기 [미검증]. U2b 이후 baseline·후보에서 이 값이 다른지(차등 편향) 확인
+- 제품 코드 변경 계획(미수정, 별도 승인 필요): VAD가 release에 실제 speech 시작 시각을 기록(`Utterance` 필드 추가: `src/gamelingua/audio/vad.py`, release 메타 전달: `src/gamelingua/integration/stream.py`) → pad 추정 없이 final 선택·`observed`·`segments_hit` 판정, `finals_rejected_by_pad` 불필요. 범위: 필드 추가 + 메타 전달 + 벤치마크 소비 + 테스트. 위험: 제품 경로 변경, 지연 영향 없음 예상 [예상]
+- 남은 한계: `_overlap`이 preroll·뒤쪽 pad만 겹친 release를 false trigger에서 빼는 비보수적 방향은 미수정
+- [실측] `tests/test_benchmark.py` 358 passed (software-engineer 보고, run-18). 이 수정 후 독립 재리뷰와 전체 일반 회귀는 아직 없음
+
+### final 선택 추가 수정 (2026-12-25, 재리뷰 Major)
+- 문제: 후보 일부만 pad로 탈락하면 `max`가 이전 release를 final로 골라 항목이 조용히 `measurement_error`(`release_before_truth_unresolved`)로 바뀌고 350 ms pass가 None이 되는데 `final_rejected_by_pad`는 False (Code Reviewer, Performance Engineer가 독립적으로 지적). 수정: `final_changed_by_pad`(outcome)와 integrity `finals_changed_by_pad` 추가(`final_rejected_by_pad`는 전부 탈락한 경우, 둘은 동시에 True 불가). 직전 release가 forced이고 `end_time`이 이 release의 `start_time`과 같으면(`FLOAT_EPSILON` 이내) preroll이 0이므로 그 release의 pad는 0.0 (`match_outcomes`의 `pads`)
+- (재리뷰 정정) 위 "forced 분할 뒤 조각은 missed가 되며 보수적이고 눈에 보임"은 부정확: 후보 일부 탈락 시 final이 이전 조각으로 바뀌어 `measurement_error`가 되며 `final_changed_by_pad`로 표시. status 변화가 ok→missed뿐이라는 서술도 불완전: measurement_error 경로와, 탈락한 release의 status가 stt_failed·empty·lost이면 항목이 missed가 되고 `fragment_failures`에 세어져 `with_fragment_failures`가 늘어나는 경로가 있음
+- (재리뷰 정정) pad는 E1 독립변인이 아님(PLAN §5, `vad_pad_ms` 200 고정). 위 "min_silence·pad(E1 독립변인)"을 정정: 차등 편향의 원인은 min_silence이며 preroll이 잘리는 휴지 구간이 수준마다 다름(min_silence 500→512 ms 수준은 [512,736) ms, 200→224 ms 수준은 [224,448) ms 휴지 뒤). 완화안 "첫 구간 ≥ 250 ms"는 대상이 틀림: 휴지 뒤 마지막 구간을 300 ms 이상으로 설계. "긴 휴지 뒤"는 "eff를 갓 넘는 휴지 뒤". 탈락 조건 "마지막 구간 약 224 ms 이하"는 낙관적이며 정확히는 `last_end − start_time ≤ pad`(start_time = onset − 실제 preroll)
+- 알려진 한계: forced가 아닌 일반 분할의 둘째 release는 preroll이 0인데도 pad로 탈락할 수 있음(segs [(0,1.7)], 둘째 release start 1.512 → `final_changed_by_pad` True, 보수적 오탐). `discarded_short` 뒤는 release로 기록되지 않아 관측 불가. "preroll이 잘렸을 수 있는" 모호 구간 별도 집계는 근거가 추측이라 넣지 않음. U2b에서는 arm별 항목 단위 paired 차이로 탈락·교체 수를 보고하고 둘이 다르면 커버리지 비교를 inconclusive로 두되 표본은 빼지 않음. 합성 입력 `U2A_FIN_SHORT`는 VAD 규칙과 어긋나는 합성 입력이며 비교식만 검증
+- 제품 코드 변경 계획 보강(미수정, 별도 승인 필요): ① `Utterance`에 VAD가 판정한 speech 시작 시각 필드(`vad.py`) ② `stream.py` release_log에 onset 필드 ③ isolated 경로 기본값 ④ 벤치마크 final 선택·`_reaches`·`_overlap`·false trigger·split 판정에 적용 ⑤ 정답 onset이 아니라 VAD 판정값임을 명시 ⑥ `measurement_revision` 올림 ⑦ 이것 없이는 `discarded_short` 경로 미해결. 위험: 제품 경로 변경, 지연 영향 없음 예상 [예상]
+- [실측] `tests/test_benchmark.py` 390 passed (software-engineer 보고, run-20, 이후 편집 없음). 독립 재리뷰와 전체 일반 회귀는 아직 없음
+
+### 재검토 후 정정·수정 (2026-12-25, Performance Engineer Major + Code Reviewer Minor)
+- 정정(틀린 서술): 위 "일반 분할의 둘째 release가 pad로 탈락하는 것은 보수적 오탐"은 틀렸다. 일반 분할에서 final이 이전 조각으로 교체되면 status ok·작은 양수 대기가 되어 350 ms 판정에 유리하게 작용할 수 있다(손추적 입력: 정답 [(0,1.01)], r0 start 0 end 0.704 speech_end 0.48, r1 start 0.992 end 1.4 speech_end 1.2, pad 0.224 → pad 적용 시 final r0, 대기 +0.014, `vad_end_early` True. pad 미적용 시 final r1, 대기 0.79. 합성 입력이며 실제 VAD 규칙과 다를 수 있음). 조건: VAD가 끝부분 speech를 512 ms 이상 놓치고 정답 끝이 r1 시작 뒤 약 96 ms 안, 빈도 [미검증], eff(min_silence)에 따라 크기가 달라 E1 수준별 차등 편향 가능. "preroll이 잘렸을 수 있는 구간의 집계는 근거가 추측"도 과함: `start ≈ 직전 release의 speech_end + eff/1000` 지표는 기존 필드로 계산 가능하나 `discarded_short` 경로 때문에 필요조건일 뿐이며 이번에 구현하지 않음
+- 수정(표본 제외 아님, 판정 보류와 노출): `final_changed_by_pad`가 True인 단위가 하나라도 있으면 350 ms `pass`는 None, `pass_reason` "final_changed_by_pad". 우선순위: gate_invalid > final_changed_by_pad > negative_stream_units > no_data > target_missed > no_non_early > target_met. `judgment.vad_wait_stream`에 `final_changed_units` 추가, pass None일 때 보고서에 출력. 표본·official·non_early 카운트·평균은 기존대로. 이전에 "목표 미달"이던 입력이 "판정 불가"로 바뀔 수 있음(원칙과 일치). 호환성: pass 값이 바뀔 수 있는 revision 2 내부 변경
+- 일관성 수정: forced 이어붙임 pad 0(`pad_by_release`)을 final 선택뿐 아니라 `_segments_hit`와 `observed`(`_pause_gaps`의 `_reaches`)에도 적용. `segments_hit`·`ok_covered`·`observed` 과소 집계 한 경로 해소. 범위: final 선택·`segments_hit`·`observed`, `_overlap`·split 판정에는 적용 안 함
+- 테스트: 약한 테스트 이름 변경 1건(`forced_continuation_boundary_ignores_the_item_repeat_label`)
+- 남은 한계: `final_changed_by_pad` 단위의 이전 조각은 `stt_input_truncated` True라 `ok_covered`에서 이미 제외(정의상). 일반(비forced) 분할의 둘째 release가 preroll 0인데 pad로 교체되는 한계는 남음(pass None으로 보류·노출, 표본 제외 안 함). 단위별 반사실 값(pad 미적용 final의 start·release·`vad_wait_stream`) 미저장 → U2b arm별 paired 비교에 추가 필요. 제품 코드 변경 계획(VAD 실제 onset 기록)의 필요성이 더 분명해짐
+- [실측] `tests/test_benchmark.py` 406 passed (software-engineer 보고, run-22, 이후 편집 없음). 독립 재검토 후속과 전체 일반 회귀는 아직 없음
+
+### 규칙 변경과 정정 (2026-12-25, 코드 확인)
+- 규칙 변경: 위 "`final_changed_by_pad` 단위가 있으면 pass None"은 항상 None이 아니다. `final_changed_units` > 0이어도 `negative_stream_units` 0이고 official 또는 non_early 평균이 0.35초(+`FLOAT_EPSILON`)를 넘으면 pass False·`pass_reason` "target_missed"(교체 단위의 대기는 pad 때문에 작게 잡혀 평균이 커지기만 하므로 미달은 확정). 그 밖에는 None·"final_changed_by_pad". 우선순위: gate_invalid > [changed 분기] > negative_stream_units > no_data > target_missed > no_non_early > target_met. 보고서가 모든 판정에서 `finals_rejected_by_pad`를 출력(과거 summary엔 None)
+- 정정: ① 위 "정답 끝이 r1 시작 뒤 약 96 ms 안"은 틀림. 코드 조건은 `last_end − r1.start_time ≤ pad`(pad 224 ms). ② 위 "교체 단위의 이전 조각은 `stt_input_truncated`가 정의상 True라 `ok_covered`에서 제외"는 틀림: 합성 기하(segs [(0,1.0)], r0=rel(0,0.97,0.95,1.0), r1=rel(0.98,1.3,1.2,1.7), pad 0.224)에서는 `stt_end_offset`이 허용오차(0.042) 안이라 `ok_covered`가 True일 수 있음. 실제 VAD 순서에서는 truncated 또는 measurement_error로 제외될 것으로 [추론](블록 단위 기록이라 r1 시작이 같은 블록 안일 수 있어 단정하지 않음). ③ 위 테스트 이름은 실제 `test_u2a_fsw_forced_continuation_ignores_the_item_repeat_label`. ④ "고정 pad의 영향"의 "방향은 보수적"은 "커버리지에는 보수적, 350 ms 판정에는 유리하게 작용할 수 있음"으로 정정(전부 탈락해 missed가 되면 지연 표본에서 빠짐. 예: `U2A_FIN_UNDETECTED`는 pad 없이 대기 1.012로 목표 미달인데 pad로 탈락하면 target_met이 될 수 있음. 미검출은 U2b 커버리지 규칙이 다루며 이번에 pass를 None으로 하지는 않음)
+- 한계 추가: pass None 단위 1건만으로 arm 전체가 None이 될 수 있음(p=1%, N=300이면 약 95% [예상]). U2b는 pad 미적용 final(start·release·status·`vad_wait_stream`)을 단위별 저장하고 두 평균을 함께 보고해야 함. 테스트 주석 "실제 VAD는 r1이 r0 release 전에 시작할 수 없다"는 근거가 약함
+- [실측] `tests/test_benchmark.py` 416 passed (software-engineer 보고, run-24, 이후 편집 없음). 마지막 좁은 재검토와 전체 일반 회귀는 아직 없음
+
+### 마지막 재검토 정정: 되돌림 (2026-12-25)
+- 위 "규칙 변경"(교체 단위가 있어도 평균이 0.35초를 넘으면 False/target_missed 확정)은 되돌렸다(Performance Engineer 확인). 현재: `final_changed_units` > 0이면 항상 pass None·"final_changed_by_pad"(목표 미달도 확정하지 않음, `_judgment` changed 분기). 이유: 교체 단위는 pad 적용 여부로 표본 포함이 달라짐. 반례 A: segs [(0,1.01)], r0=rel(0,0.704,0.48,1.024), r1=rel(0.992,1.31,1.01,1.31), 비교 단위 대기 0.36. pad 적용 시 교체 단위는 대기 0.014로 early라 non_early(0.36)에서 빠져 mean > 목표지만 pad 미적용이면 final r1 대기 0.30·early 아님으로 두 평균 0.33 → target_met. 반례 B: 같은 입력에서 r0만 status empty이면 교체 단위가 official에서도 빠짐(합성 입력, r1 release가 speech_end 직후라 실제 VAD가 만들 수 없음 [추론])
+- 우선순위는 gate_invalid > final_changed_by_pad > negative_stream_units > no_data > target_missed > no_non_early > target_met 유지. 호환성(이전에 target_missed이던 입력이 교체 단위가 있으면 None이 될 수 있음) 유지. 해법은 U2b에서 단위별 pad 미적용 final(status·대기·early)을 저장하고 관측값·대체값 판정이 모두 False일 때만 False 확정(구현 안 함)
+- 보고서는 과거 revision-2 judgment dict(`final_changed_units` 없음)에서도 undecidable 줄이 KeyError 없이 출력됨. 한계: population 줄의 일부 키는 여전히 직접 접근
+- [실측] 전체 일반 회귀 721 passed·20 skipped는 되돌리기 전(run-25) 값이며 되돌린 뒤 값이 아님. `tests/test_benchmark.py` 419 passed (software-engineer 보고, run-27, 이후 편집 없음). 되돌린 뒤 전체 회귀는 아직 없음

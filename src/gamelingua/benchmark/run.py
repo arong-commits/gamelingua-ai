@@ -59,6 +59,29 @@ TRUTH_END_TOLERANCE = FRAME_SECONDS + 0.010
 WALL_BEFORE_STREAM_TOLERANCE = FRAME_SECONDS + 0.001
 # A manifest segment may end one output sample after the resampled audio (rounding of the length).
 TRUTH_LENGTH_TOLERANCE = 1 / STT_SAMPLE_RATE
+# U2a judgment criteria (measurement revision 2). Product defaults are not changed by them.
+MEASUREMENT_REVISION = 2
+TARGET_VAD_WAIT_S = 0.35            # mean of item medians, stream clock
+FALSE_SPLIT_TARGET = 0.05           # one-sided 95% upper bound of the false split rate (category i)
+MIN_GROUPS_ZERO_EVENTS = 59         # smallest n with binomial_upper_95(0, n) <= FALSE_SPLIT_TARGET
+WER_MARGIN = 0.01                   # allowed WER increase over the baseline (absolute, 1 %p)
+WER_MIN_WORDS = 100                 # minimum reference words for a WER comparison
+JUDGMENT_DEFINITION = (
+    "Primary: mean over items (median of repeats) of vad_wait_stream <= 0.35 s, point estimate, with a "
+    "group bootstrap 95% CI of the mean. Early VAD releases (vad_end_early) cannot help the pass: "
+    "it needs the mean over all items and over the non-early items to meet the target. Population: "
+    "item medians of units with status ok or measurement_error, neither forced nor merged, and "
+    "vad_wait_stream >= 0; this includes units with truncated STT input, failed fragments, missing "
+    "segments or I2/I3 violations, so it is not ok_covered (ok, nothing truncated or failed or "
+    "missing, no invariant violation, not merged). Order of the verdict: run gate (truth, I1 on "
+    "every release) -> any negative vad_wait_stream (pass None, raw mean shown) -> official mean "
+    "over target (False) -> non-early mean (True / False; None without non-early items).")
+JUDGMENT_SCOPE_NOTE = (
+    "Synthetic data only: no claim about real game audio and no product default is changed. "
+    "False split evidence needs the independent short-pause samples planned in U4; this run's "
+    "data is judged as it is (U2b and later steps are not part of this revision). There is no "
+    "VAD-only path yet and end_to_overlay is not measured; the judged population and `observed` "
+    "depend on STT and translation succeeding.")
 
 
 def load_manifest(path) -> list:
@@ -255,7 +278,7 @@ def _overlap(release, truth) -> float:
                for s, e in truth["segments"])
 
 
-def match_outcomes(truth_items, releases, t0, effective_min_silence_ms):
+def match_outcomes(truth_items, releases, t0, effective_min_silence_ms, pad_seconds=0.0):
     """Compare VAD releases of one stream with the ground truth.
 
     truth_items: dicts id, group, offset (item start in the stream), segments (file seconds), repeat.
@@ -266,13 +289,24 @@ def match_outcomes(truth_items, releases, t0, effective_min_silence_ms):
     overlaps = [[_overlap(r, t) for t in truth_items] for r in releases]
     false_triggers = [r for r, row in zip(releases, overlaps) if not any(o > 0 for o in row)]
     merged = {i for i, row in enumerate(overlaps) if sum(o > 0 for o in row) >= 2}
+    # A piece that continues a forced split has no pre-roll (vad.py clears its frames at a forced emit),
+    # so its own pad is 0. "Previous" is by start_time, whatever the input order.
+    order = sorted(range(len(releases)), key=lambda i: releases[i]["start_time"])
+    pads = {i: pad_seconds for i in order}
+    for prev, i in zip(order, order[1:]):
+        if releases[prev]["forced_split"] and abs(releases[prev]["end_time"] - releases[i]["start_time"]) <= FLOAT_EPSILON:
+            pads[i] = 0.0
+    pad_by_release = {id(releases[i]): p for i, p in pads.items()}
     outcomes, gaps = [], []
     for k, t in enumerate(truth_items):
         mine = [i for i, row in enumerate(overlaps) if row[k] > 0]
         last_start, last_end = (t["offset"] + v for v in t["segments"][-1])
         # Final release: speech (not only padding) reaches the last truth segment.
-        finals = [i for i in mine if releases[i]["start_time"] < last_end and releases[i]["end_time"] > last_start
-                  and (releases[i]["speech_end_time"] or 0.0) > last_start]
+        candidates = [i for i in mine if releases[i]["start_time"] < last_end and releases[i]["end_time"] > last_start
+                      and (releases[i]["speech_end_time"] or 0.0) > last_start]
+        # A release starts up to pad_seconds before its speech: pre-roll alone must not make it the final.
+        # (_overlap and the split test keep the plain start: a real split's second release may lack pre-roll.)
+        finals = [i for i in candidates if releases[i]["start_time"] + pads[i] < last_end]
         outcome = {"item": t["id"], "group": t.get("group") or t["id"], "repeat": t["repeat"],
                    "status": "missed", "forced": any(releases[i]["forced_split"] for i in mine),
                    "merged": any(i in merged for i in mine),
@@ -280,9 +314,14 @@ def match_outcomes(truth_items, releases, t0, effective_min_silence_ms):
                    **dict.fromkeys(LATENCY_NAMES),
                    **dict.fromkeys(("vad_end_offset", "stt_end_offset", "vad_end_early", "stt_input_truncated")),
                    "fragment_failures": {}, "segments_total": len(t["segments"]),
-                   "segments_hit": _segments_hit(t, [releases[i] for i in mine]),
-                   "truth_source": t.get("source"), "invariant_violations": [], "error_cause": None}
+                   "segments_hit": _segments_hit(t, [releases[i] for i in mine], pad_by_release),
+                   "truth_source": t.get("source"), "invariant_violations": [], "error_cause": None,
+                   "ok_covered": False, "final_rejected_by_pad": bool(candidates) and not finals,
+                   # I1 over every release of this item (fragments, forced, failed), not only the final one.
+                   "release_i1_violations": sum(_release_i1(releases[i]) for i in mine)}
         final = max(finals, key=lambda i: releases[i]["start_time"]) if finals else None
+        unpadded = max(candidates, key=lambda i: releases[i]["start_time"]) if candidates else None
+        outcome["final_changed_by_pad"] = final is not None and unpadded is not None and final != unpadded
         # A failed piece before the final release does not change the status, so count it separately.
         for i in mine:
             status = releases[i]["status"]
@@ -302,17 +341,40 @@ def match_outcomes(truth_items, releases, t0, effective_min_silence_ms):
                     outcome["status"] = "measurement_error"   # values are kept as measured
                 outcome["invariant_violations"] = _invariant_violations(r, t0)
                 outcome["error_cause"] = _error_cause(outcome)
+        # vad_end_early alone does not break coverage: only the audio given to STT counts.
+        outcome["ok_covered"] = (outcome["status"] == "ok" and not outcome["stt_input_truncated"]
+                                 and not outcome["fragment_failures"]
+                                 and outcome["segments_hit"] == outcome["segments_total"]
+                                 and not outcome["invariant_violations"] and not outcome["merged"])
         outcomes.append(outcome)
-        gaps += _pause_gaps(t, releases, effective_min_silence_ms)
+        gaps += _pause_gaps(t, releases, effective_min_silence_ms, pad_by_release)
     return outcomes, gaps, false_triggers
 
 
-def _segments_hit(t, releases) -> int:
-    """How many truth segments were reached by the speech of at least one ok release."""
-    def reaches(r, start, end):
-        return (r["status"] == "ok" and r["start_time"] < end and r["end_time"] > start
-                and (r["speech_end_time"] or 0.0) > start)
-    return sum(any(reaches(r, t["offset"] + s, t["offset"] + e) for r in releases) for s, e in t["segments"])
+def _segments_hit(t, releases, pads=None) -> int:
+    """How many truth segments were reached by the speech of at least one ok release.
+
+    pads: {id(release): pre-roll seconds}, the same per-release pad as the final selection.
+    """
+    pads = pads or {}
+    return sum(any(_reaches(r, t["offset"] + s, t["offset"] + e, pads.get(id(r), 0.0)) for r in releases)
+               for s, e in t["segments"])
+
+
+def _reaches(r, start, end, pad_seconds=0.0) -> bool:
+    """An ok release overlaps the segment and its speech (not only padding) goes past the segment start.
+
+    A release starts up to `pad_seconds` (pre-roll silence) before its first speech, so its start
+    alone proves nothing: the speech start, start_time + pad, must lie before the segment end.
+    """
+    return (r["status"] == "ok" and r["start_time"] + pad_seconds < end and r["end_time"] > start
+            and (r["speech_end_time"] or 0.0) > start)
+
+
+def _release_i1(r) -> bool:
+    """I1 on any release: released before the VAD-judged speech end (beyond float noise)."""
+    return (r["release_stream_time"] is not None and r["speech_end_time"] is not None
+            and r["release_stream_time"] < r["speech_end_time"] - FLOAT_EPSILON)
 
 
 def _invariant_violations(r, t0) -> list:
@@ -366,8 +428,9 @@ def _latencies(r, t0, truth_end) -> dict:
             "end_to_result": diff(r["ready_at"], truth_wall)}
 
 
-def _pause_gaps(t, releases, effective_ms) -> list:
+def _pause_gaps(t, releases, effective_ms, pads=None) -> list:
     """For each pause inside one item: did the VAD split there? (gap category i / guard / ii)"""
+    pads = pads or {}      # {id(release): pre-roll seconds}
     ordered = sorted(releases, key=lambda r: r["start_time"])
     segs = [(t["offset"] + s, t["offset"] + e) for s, e in t["segments"]]
     gaps, eps = [], FLOAT_EPSILON
@@ -392,10 +455,15 @@ def _pause_gaps(t, releases, effective_ms) -> list:
         split = (first is not None and first + 1 < len(ordered)
                  and ordered[first + 1]["start_time"] < next_end)
         gap_ms = (next_start - prev_end) * 1000
+        # Observed: an ok release reached each side of the pause, so a split could have shown.
+        def reached(start, end):
+            return any(_reaches(r, start, end, pads.get(id(r), 0.0)) for r in ordered)
+        observed = reached(prev_start, prev_end) and reached(next_start, next_end)
         category = ("i" if gap_ms <= effective_ms - 100 + eps
                     else "ii" if gap_ms >= effective_ms - eps else "guard")
-        gaps.append({"item": t["id"], "repeat": t["repeat"], "gap_ms": gap_ms,
-                     "category": category, "split": split, "intra_segment_split": intra_split})
+        gaps.append({"item": t["id"], "group": t.get("group") or t["id"], "repeat": t["repeat"], "gap_ms": gap_ms,
+                     "category": category, "split": split, "intra_segment_split": intra_split,
+                     "observed": observed})
     return gaps
 
 
@@ -418,6 +486,7 @@ def run_realtime(items, config, recognizer, translator, repeat, classifier_facto
         audios = [load_audio(item["path"], snr_db) for item in audio_items]
     offsets = np.concatenate([[0], np.cumsum([len(a) for a in audios])[:-1]]) / STT_SAMPLE_RATE
     effective_ms = math.ceil(config.vad_min_silence_ms / 32) * 32      # VAD frames are 32 ms
+    pad_seconds = math.ceil(config.vad_pad_ms / (FRAME_SECONDS * 1000)) * FRAME_SECONDS   # as in vad.py
     meas = {"outcomes": [], "gaps": [], "false_triggers": [], "non_speech_seconds": 0.0,
             "no_truth_units": 0,
             "truth_sources": {}, "noise_mode": noise_mode, "effective_min_silence_ms": effective_ms,
@@ -448,7 +517,8 @@ def run_realtime(items, config, recognizer, translator, repeat, classifier_facto
         releases = [dict(r, status=by_start[r["start_time"]].status if r["start_time"] in by_start else "lost",
                          ready_at=by_start[r["start_time"]].ready_at if r["start_time"] in by_start else None)
                     for r in result.releases]
-        outcomes, gaps, triggers = match_outcomes(truth_items, releases, t0[0] if t0 else 0.0, effective_ms)
+        outcomes, gaps, triggers = match_outcomes(truth_items, releases, t0[0] if t0 else 0.0, effective_ms,
+                                                  pad_seconds=pad_seconds)
         meas["outcomes"] += outcomes
         meas["gaps"] += gaps
         meas["false_triggers"] += triggers
@@ -494,11 +564,11 @@ def describe(values) -> dict:
             "p95": float(np.percentile(values, 95)), "max": float(max(values))}
 
 
-def _bootstrap_ci(medians_by_group, resamples=1000):
-    """95% CI of the median of item medians, resampling whole groups (seed 0 -> repeatable)."""
+def _bootstrap_ci(medians_by_group, resamples=1000, stat=np.median):
+    """95% CI of `stat` (median by default) of item medians, resampling whole groups (seed 0 -> repeatable)."""
     groups = [medians_by_group[g] for g in sorted(medians_by_group)]
     rng = np.random.default_rng(0)
-    stats = [float(np.median([v for i in rng.integers(0, len(groups), len(groups)) for v in groups[i]]))
+    stats = [float(stat([v for i in rng.integers(0, len(groups), len(groups)) for v in groups[i]]))
              for _ in range(resamples)]
     return [float(np.percentile(stats, 2.5)), float(np.percentile(stats, 97.5))]
 
@@ -517,7 +587,7 @@ def _integrity_summary(outcomes) -> dict:
     def intact(o):
         return (o["status"] == "ok" and not o["vad_end_early"] and not o["stt_input_truncated"]
                 and not o["fragment_failures"] and o["segments_hit"] == o["segments_total"]
-                and not o["invariant_violations"])
+                and not o["invariant_violations"] and not o["merged"])
 
     def per_unit(count):
         return count / len(outcomes) if outcomes else None
@@ -530,11 +600,20 @@ def _integrity_summary(outcomes) -> dict:
             violations[name] = violations.get(name, 0) + 1
     kept = [o for o in outcomes if intact(o)]
     fast = [o for o in kept if o["end_to_result"] is not None and o["end_to_result"] < 1.0]
+    covered = [o for o in outcomes if o["ok_covered"]]
+    fast_covered = [o for o in covered if o["end_to_result"] is not None and o["end_to_result"] < 1.0]
     return {"units": len(outcomes),
             "ok": sum(o["status"] == "ok" for o in outcomes),
             "ok_intact": len(kept),
             "ok_intact_rate": per_unit(len(kept)),
             "under_1s_intact_rate": per_unit(len(fast)),
+            "finals_rejected_by_pad": sum(o["final_rejected_by_pad"] for o in outcomes),
+            "finals_changed_by_pad": sum(o["final_changed_by_pad"] for o in outcomes),
+            "ok_covered": len(covered),
+            "ok_covered_rate": per_unit(len(covered)),
+            "under_1s_covered_rate": per_unit(len(fast_covered)),
+            "merged_units": sum(o["merged"] for o in outcomes),
+            "ok_merged": sum(o["merged"] and o["status"] == "ok" for o in outcomes),
             "vad_end_early": sum(o["vad_end_early"] is True for o in outcomes),
             "stt_input_truncated": sum(o["stt_input_truncated"] is True for o in outcomes),
             "with_fragment_failures": sum(bool(o["fragment_failures"]) for o in outcomes),
@@ -544,7 +623,160 @@ def _integrity_summary(outcomes) -> dict:
             "error_causes": causes, "invariant_violations": violations}
 
 
-def summarize_outcomes(outcomes, gaps, false_triggers, non_speech_seconds) -> dict:
+def binomial_upper_95(k, n) -> float:
+    """One-sided 95% Clopper-Pearson upper bound: the p where P(X <= k | n, p) = 0.05 (bisection)."""
+    if k >= n:
+        return 1.0
+    if k == 0:
+        return 1 - 0.05 ** (1 / n)
+
+    def cdf(p):
+        return sum(math.comb(n, i) * p ** i * (1 - p) ** (n - i) for i in range(k + 1))
+
+    low, high = 0.0, 1.0
+    for _ in range(60):
+        mid = (low + high) / 2
+        low, high = (mid, high) if cdf(mid) > 0.05 else (low, mid)     # the cdf falls as p grows
+    return high
+
+
+def _mean_stats(medians) -> dict:
+    """Mean of item medians with a group bootstrap 95% CI of the mean (None below two groups)."""
+    by_group = {}
+    for group, m in medians.values():
+        by_group.setdefault(group, []).append(m)
+    values = [m for _, m in medians.values()]
+    degenerate = len(by_group) < 2
+    return {"count": len(values), "mean": float(np.mean(values)) if values else None,
+            "ci95_mean": None if degenerate else _bootstrap_ci(by_group, stat=np.mean),
+            "ci_groups": len(by_group), "ci_degenerate": degenerate}
+
+
+def _mean_of_medians(outcomes, name):
+    values = [m for _, m in _item_medians(outcomes, name, forced=False).values()]
+    return float(np.mean(values)) if values else None
+
+
+def _stream_medians(outcomes, allow_negative=False):
+    """Like _item_medians for vad_wait_stream, but chosen by stream fields only: a unit whose wall
+    values made it a measurement_error still counts. Negative raw delays are not sampled
+    (allow_negative=True only for the raw diagnostic mean)."""
+    values = {}
+    for o in outcomes:
+        wait = o["vad_wait_stream"]
+        if (o["status"] in ("ok", "measurement_error") and not o["forced"] and not o["merged"]
+                and wait is not None and (wait >= 0 or allow_negative)):
+            values.setdefault((o["item"], o["group"]), []).append(wait)
+    return {item: (item[1], float(np.median(v))) for item, v in values.items()}
+
+
+def _judgment(outcomes, gaps, no_truth_units, integrity, false_triggers=()) -> dict:
+    """Pass/fail style criteria (measurement revision 2). Older keys are not touched."""
+    violations = {n for o in outcomes for n in o["invariant_violations"]}
+    # I1 on any release of the run: fragments, forced, failed ones and false triggers too.
+    any_i1 = (any(o["release_i1_violations"] for o in outcomes)
+              or any(_release_i1(r) for r in false_triggers))
+    reasons = []
+    if no_truth_units:
+        reasons.append(f"{no_truth_units} unit(s) without truth")
+    if "vad_judged_negative" in violations or any_i1:
+        reasons.append("I1 vad_judged_negative: stream and wall times are not trusted")
+    if violations - {"vad_judged_negative"}:
+        reasons.append("I2/I3 violation: wall clock times are not trusted")
+    # I1 or missing truth breaks everything; I2 / I3 only break the wall clock.
+    stream_valid = no_truth_units == 0 and not any_i1 and "vad_judged_negative" not in violations
+    wall_valid = stream_valid and not violations
+
+    official = _mean_stats(_stream_medians(outcomes))
+    non_early = _mean_stats(_stream_medians([o for o in outcomes if not o["vad_end_early"]]))
+    negative = sum(o["vad_wait_stream"] is not None and o["vad_wait_stream"] < 0 for o in outcomes)
+    changed = sum(o["final_changed_by_pad"] for o in outcomes)
+    # Early releases must not help: both means have to meet the target. A negative raw delay is
+    # kept but not sampled; it makes the verdict undecidable.
+    official_over = (None if official["count"] == 0
+                     else official["mean"] > TARGET_VAD_WAIT_S + FLOAT_EPSILON)
+    if not stream_valid:
+        passed, reason = None, "gate_invalid"
+    elif changed:
+        # With a changed final, whether a unit is in the official / non_early samples depends on the pad,
+        # so even a missed target cannot be confirmed. Storing the unpadded final per unit is U2b.
+        passed, reason = None, "final_changed_by_pad"
+    elif negative:
+        passed, reason = None, "negative_stream_units"
+    elif official["count"] == 0:
+        passed, reason = None, "no_data"
+    elif official_over:
+        passed, reason = False, "target_missed"
+    elif non_early["count"] == 0:
+        passed, reason = None, "no_non_early"
+    else:
+        passed = non_early["mean"] <= TARGET_VAD_WAIT_S + FLOAT_EPSILON
+        reason = "target_met" if passed else "target_missed"
+    # Diagnostic only: the raw mean with negative delays, so an undecidable verdict hides nothing.
+    raw_values = [m for _, m in _stream_medians(outcomes, allow_negative=True).values()]
+    raw_mean = float(np.mean(raw_values)) if raw_values else None
+
+    by_group, all_groups, unobserved_gaps = {}, set(), 0
+    for g in gaps:
+        if g["category"] != "i":
+            continue
+        group = g.get("group") or g["item"]
+        all_groups.add(group)
+        # A split is evidence even if STT failed there; a pause nobody observed is not a sample.
+        if g.get("observed", False) or g["split"]:
+            by_group[group] = by_group.get(group, False) or bool(g["split"])
+        else:
+            unobserved_gaps += 1
+    unobserved = len(all_groups - set(by_group))
+    n, k = len(by_group), sum(by_group.values())
+    rate = k / n if n else None
+    upper = binomial_upper_95(k, n) if n else None
+    if not stream_valid:
+        verdict = "invalid"
+    elif not n:
+        verdict = "no_data"
+    elif rate > FALSE_SPLIT_TARGET:
+        verdict = "fail"
+    else:
+        verdict = "pass" if upper <= FALSE_SPLIT_TARGET and not unobserved_gaps else "inconclusive"
+
+    return {
+        "definition": JUDGMENT_DEFINITION, "target_vad_wait_stream_s": TARGET_VAD_WAIT_S,
+        "scope_note": JUDGMENT_SCOPE_NOTE,
+        "e1_eligible": False,
+        "e1_eligible_reason": "provisional: the measurement coverage rule is fixed in U2b; "
+                              "nothing here may be used as an E1 pass",
+        "run_validity": {"truth_complete": no_truth_units == 0, "stream_valid": stream_valid,
+                         "wall_valid": wall_valid, "reasons": reasons},
+        "vad_wait_stream": {
+            "official": official, "non_early": non_early,
+            "vad_judged_mean": _mean_of_medians(outcomes, "vad_wait_vad_judged"),
+            "units": len(outcomes), "negative_stream_units": negative,
+            "forced_units": sum(o["forced"] for o in outcomes),
+            "merged_units": sum(o["merged"] for o in outcomes),
+            "early_units": sum(o["vad_end_early"] is True for o in outcomes),
+            # Items with an official value / distinct items (repeats of an item count once).
+            "official_share": official["count"] / len({o["item"] for o in outcomes}) if outcomes else None,
+            "final_changed_units": changed, "pass_reason": reason, "official_mean_over_target": official_over,
+            "raw_mean_incl_negative": raw_mean,
+            "raw_mean_over_target": None if raw_mean is None else raw_mean > TARGET_VAD_WAIT_S + FLOAT_EPSILON,
+            "release_before_truth_unresolved": sum(o["error_cause"] == "release_before_truth_unresolved"
+                                                   for o in outcomes),
+            "measurement_error_units": sum(o["status"] == "measurement_error" for o in outcomes),
+            "missed_or_lost": sum(o["status"] in ("missed", "lost") for o in outcomes),
+            "pass": passed},
+        "wall": {"valid": wall_valid, "record_only": True,
+                 "vad_wait_wall_mean": _mean_of_medians(outcomes, "vad_wait_wall") if wall_valid else None,
+                 "end_to_result_mean": _mean_of_medians(outcomes, "end_to_result") if wall_valid else None,
+                 "under_1s_covered_rate": integrity["under_1s_covered_rate"] if wall_valid else None},
+        # One sample per group: repeats and variants of a group are not independent.
+        "false_split_i": {"level": "group", "independent_groups": n, "split_groups": k, "unobserved_groups": unobserved,
+                          "unobserved_gaps": unobserved_gaps, "rate": rate, "upper95": upper,
+                          "target": FALSE_SPLIT_TARGET, "min_groups_for_zero_events": MIN_GROUPS_ZERO_EVENTS,
+                          "verdict": verdict}}
+
+
+def summarize_outcomes(outcomes, gaps, false_triggers, non_speech_seconds, no_truth_units=0) -> dict:
     """Aggregate match_outcomes results. Repeats of one item count as one sample (median first)."""
     counts = {s: 0 for s in STATUSES}
     for o in outcomes:
@@ -584,12 +816,15 @@ def summarize_outcomes(outcomes, gaps, false_triggers, non_speech_seconds) -> di
         chosen = [g for g in gaps if g["category"] == category]
         n_split = sum(g["split"] for g in chosen)
         split[category] = {"gaps": len(chosen), "splits": n_split, "rate": n_split / len(chosen) if chosen else None,
-                           "intra_segment_splits": sum(bool(g.get("intra_segment_split")) for g in chosen)}
+                           "intra_segment_splits": sum(bool(g.get("intra_segment_split")) for g in chosen),
+                           "observed_gaps": sum(bool(g.get("observed", False)) for g in chosen),
+                           "unobserved_gaps": sum(not g.get("observed", False) for g in chosen)}
     by_gap = {}
     for g in gaps:
         if g["category"] == "ii":
             by_gap.setdefault(str(int(round(g["gap_ms"]))), []).append(g["split"])
     split["ii"]["by_gap_ms"] = {k: sum(v) / len(v) for k, v in by_gap.items()}
+    integrity = _integrity_summary(outcomes)
     return {
         "units": len(outcomes),
         "repeats": len({o["repeat"] for o in outcomes}),
@@ -604,7 +839,8 @@ def summarize_outcomes(outcomes, gaps, false_triggers, non_speech_seconds) -> di
         "under_1s_by_kind": by_kind,
         "under_1s_success_rate": rate(success),
         "split": split,
-        "integrity": _integrity_summary(outcomes),
+        "integrity": integrity,
+        "judgment": _judgment(outcomes, gaps, no_truth_units, integrity, false_triggers),
         "merges": len({tuple(k) for o in outcomes for k in o["merge_keys"]}),
         "missed": counts["missed"],
         "false_triggers": len(false_triggers),
@@ -626,11 +862,12 @@ def summarize(items, records, measurement=None, repeat=None) -> dict:
         "decode_seconds": describe(r["diagnostics"]["decode_seconds"] for r in diagnosed),
         "cpu_cores": describe(r["diagnostics"]["cpu_cores"] for r in diagnosed),
     }
-    errors = words = first_lost = last_lost = 0
+    errors = words = first_lost = last_lost = unique_words = 0
     per_item = {}
     for item in items:
         if not item.get("reference"):
             continue
+        unique_words += word_errors(item["reference"], "")[1]      # words of one repeat
         # With `repeat`, a run that produced no record at all still counts (as deletions).
         runs = range(repeat) if repeat is not None else sorted({r["repeat"] for r in records})
         for run in runs:
@@ -643,15 +880,112 @@ def summarize(items, records, measurement=None, repeat=None) -> dict:
             last_lost += edges["last"] in ("del", "sub")
     summary["wer"] = {"value": errors / words, "errors": errors, "reference_words": words,
                       "per_item": per_item, "first_word_losses": first_lost,
-                      "last_word_losses": last_lost} if words else None
+                      "last_word_losses": last_lost, "unique_reference_words": unique_words} if words else None
     if measurement:
-        summary.update(measurement_version=2, latency_definition=LATENCY_DEFINITION,
+        summary.update(measurement_version=2, measurement_revision=MEASUREMENT_REVISION,
+                       latency_definition=LATENCY_DEFINITION,
                        **summarize_outcomes(measurement["outcomes"], measurement["gaps"],
-                                            measurement["false_triggers"], measurement["non_speech_seconds"]))
+                                            measurement["false_triggers"], measurement["non_speech_seconds"],
+                                            no_truth_units=measurement["no_truth_units"]))
         for key in ("noise_mode", "truth_sources", "no_truth_units", "vad", "gate", "effective_min_silence_ms",
                     "neg_threshold", "block_frames"):
             summary[key] = measurement[key]
+        summary["stream_wer"] = _stream_wer(items, records, repeat)
     return summary
+
+
+def _stream_wer(items, records, repeat) -> dict:
+    """WER of the whole stream: all references in manifest order vs all output in start order.
+
+    Missing or repeated text, merged items and a wrong order show up as word errors; the split
+    between items does not matter.
+    """
+    wav_items = [item for item in items if item.get("wav")]
+    runs = list(range(repeat) if repeat is not None else sorted({r["repeat"] for r in records}))
+    result = {"value": None, "errors": None, "reference_words": None, "repeats": len(runs), "reason": None}
+    if any(not item.get("reference") for item in wav_items):
+        result["reason"] = "a wav item has no reference: the stream reference is incomplete"
+        return result
+    errors = words = 0
+    reference = " ".join(item["reference"] for item in wav_items)
+    for run in runs:
+        mine = sorted((r for r in records if r["repeat"] == run), key=lambda r: r.get("start", 0.0))
+        e, n = word_errors(reference, " ".join(r["en"] for r in mine))
+        errors, words = errors + e, words + n
+    if not words:
+        result["reason"] = "no reference words (no repeat, or no wav item)"
+        return result
+    return dict(result, value=errors / words, errors=errors, reference_words=words,
+                unique_reference_words=word_errors(reference, "")[1])
+
+
+def wer_non_inferior(baseline, candidate, margin=WER_MARGIN, min_words=WER_MIN_WORDS) -> dict:
+    """Is the candidate WER at most `margin` (absolute) above the baseline? pass None = not decidable."""
+    out = {"pass": None, "delta": None, "margin": margin, "min_words": min_words,
+           "reference_words": None, "reason": None}
+    if not baseline or not candidate or baseline.get("value") is None or candidate.get("value") is None:
+        out["reason"] = "baseline or candidate WER is missing"
+    elif baseline["reference_words"] != candidate["reference_words"]:
+        out["reason"] = "baseline and candidate used different reference word counts"
+    elif "unique_reference_words" not in baseline or "unique_reference_words" not in candidate:
+        out["reason"] = "unique_reference_words is missing (report from before it was recorded)"
+    elif baseline["unique_reference_words"] < min_words:
+        # Repeats of the same reference words do not add independent words.
+        out["reference_words"] = baseline["reference_words"]
+        out["reason"] = f"fewer than {min_words} reference words"
+    else:
+        delta = candidate["value"] - baseline["value"]
+        out.update(delta=delta, reference_words=baseline["reference_words"])
+        out["pass"] = delta <= margin + FLOAT_EPSILON
+    return out
+
+
+def _judgment_lines(summary) -> list:
+    """Report lines of the revision 2 judgment (separate from the older v1/v2 lines)."""
+    j = summary.get("judgment")
+    if not j:        # reports written before revision 2 do not have it
+        return []
+    sec = lambda v: "n/a" if v is None else f"{v:.3f}s"
+    wait, validity, split = j["vad_wait_stream"], j["run_validity"], j["false_split_i"]
+
+    def describe_mean(s):
+        ci = s["ci95_mean"]
+        return (f"mean {sec(s['mean'])}, 95% CI " + ("n/a" if ci is None else f"{ci[0]:.3f}-{ci[1]:.3f}s")
+                + f" ({s['ci_groups']} groups), {s['count']} items")
+
+    lines = [f"judgment (revision {summary.get('measurement_revision')}, provisional (U2b), target "
+             f"vad_wait_stream <= {j['target_vad_wait_stream_s']}s, point estimate): pass {wait['pass']}, "
+             f"e1_eligible {j['e1_eligible']}",
+             f"  scope_note: {j['scope_note']}",
+             f"  run_validity: truth_complete {validity['truth_complete']}, stream_valid "
+             f"{validity['stream_valid']}, wall_valid {validity['wall_valid']}, reasons {validity['reasons']}",
+             f"  official{' (stream invalid)' if not validity['stream_valid'] else ''}: "
+             f"{describe_mean(wait['official'])}",
+             f"  non_early: {describe_mean(wait['non_early'])}; vad_judged mean {sec(wait['vad_judged_mean'])}",
+             f"  population: official_share {wait['official_share']}, forced {wait['forced_units']}, "
+             f"merged {wait['merged_units']}, early {wait['early_units']}, negative_stream "
+             f"{wait['negative_stream_units']}",
+             f"  units {wait['units']}, release_before_truth_unresolved {wait['release_before_truth_unresolved']}, "
+             f"measurement_error {wait['measurement_error_units']}, missed_or_lost {wait['missed_or_lost']}",
+             f"  wall (record only): {j['wall']}",
+             f"  false_split_i (group-level): {split['split_groups']} of {split['independent_groups']} "
+             f"independent groups, unobserved groups {split.get('unobserved_groups')}, unobserved gaps "
+             f"{split.get('unobserved_gaps')}, upper95 {split['upper95']}, target {split['target']}, "
+             f"verdict {split['verdict']}"]
+    rejected = (summary.get("integrity") or {}).get("finals_rejected_by_pad")
+    lines.insert(1, f"  finals_rejected_by_pad {rejected}")
+    if wait["pass"] is None:      # undecidable: show the raw numbers instead of hiding them
+        lines.insert(1, f"  pass_reason {wait.get('pass_reason')}, final_changed_units "
+                        f"{wait.get('final_changed_units')}, official_mean_over_target "
+                        f"{wait.get('official_mean_over_target')}, raw_mean_incl_negative "
+                        f"{sec(wait.get('raw_mean_incl_negative'))}, raw_mean_over_target "
+                        f"{wait.get('raw_mean_over_target')}")
+    swer = summary.get("stream_wer")
+    if swer:
+        lines.append("  stream_wer: " + (f"{100 * swer['value']:.1f}% ({swer['errors']} errors / "
+                                         f"{swer['reference_words']} words, {swer['repeats']} repeats)"
+                                         if swer["value"] is not None else f"n/a ({swer['reason']})"))
+    return lines
 
 
 def format_report(report) -> str:
@@ -680,20 +1014,26 @@ def format_report(report) -> str:
     lines.append("WER: n/a (no reference)" if wer is None else
                  f"WER: {100 * wer['value']:.1f}% ({wer['errors']} errors / {wer['reference_words']} words)")
     if (summary.get("measurement_version") or 0) >= 2:
+        revision = summary.get("measurement_revision")
+        lines.append(f"measurement_version {summary['measurement_version']}, measurement_revision "
+                     + (str(revision) if revision else "none (not comparable with revision 2 results)"))
+        validity = (summary.get("judgment") or {}).get("run_validity") or {}
+        wall_note = " [wall invalid]" if validity.get("wall_valid") is False else ""
         e2r = (summary["outcome_latency"] or {}).get("end_to_result")
         lines.append("end_to_result (overlay not included): " + (
             "n/a" if not e2r else f"p50 {e2r['p50']:.2f}s, 95% CI {e2r['ci95'][0]:.2f}-{e2r['ci95'][1]:.2f}s "
                                  f"({e2r['ci_groups']} groups), {e2r['count']} items"))
         pct = lambda v: "n/a" if v is None else f"{100 * v:.0f}%"
-        lines.append(f"under 1s: all units {pct(summary['under_1s_rate'])}, "
+        lines.append(f"under 1s (record only){wall_note}: all units {pct(summary['under_1s_rate'])}, "
                      f"successful normal units {pct(summary['under_1s_success_rate'])}")
         lines.append(f"outcomes: {summary['status_counts']}, independent samples "
                      f"{summary['independent_samples']}, forced {summary['forced']['units']}, "
                      f"merged {summary['merged_units']}, no truth {summary['no_truth_units']}")
-        lines.append(f"split: {summary['split']}, merges {summary['merges']}, "
+        lines.append(f"split (gap-level rates, per pause): {summary['split']}, merges {summary['merges']}, "
                      f"false triggers {summary['false_triggers']}")
         if summary.get("integrity"):    # reports written before this key existed do not have it
-            lines.append(f"integrity: {summary['integrity']}")
+            lines.append(f"integrity:{wall_note} {summary['integrity']}")
+        lines += _judgment_lines(summary)
     if wer and "first_word_losses" in wer:
         lines.append(f"first/last word losses: {wer['first_word_losses']} / {wer['last_word_losses']}")
     if report["queues"]:

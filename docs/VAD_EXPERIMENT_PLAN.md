@@ -90,6 +90,7 @@ false split은 두 종류로 나눠 휴지 길이별로 모두 보고한다.
 - (ii) 최소 무음 이상의 휴지에서 쪼개짐: 설계상 분할이며 번역 문맥 손실 위험이 있다.
 - 5% 기준을 어느 쪽에 적용할지는 **사용자 확정이 필요하다.**
 - (DAY 7 갱신, 사용자 결정 2026-12-15) 5%는 **(i)에 적용**하고 100 ms 보호 구간을 둔다. eff = ceil(min_silence_ms/32)*32 ms일 때, 휴지가 eff−100 ms 이하이면 (i), eff−100 < 휴지 < eff이면 보호 구간(평가 제외, 사례는 별도 기록), eff 이상이면 (ii)이다. (ii)는 휴지 길이별 분할 비율과 번역 문맥 손실(§10)로 평가한다. 측정 v2 코드가 이 분류를 구현했다.
+- (DAY 7-2 U2a 갱신, 2026-12-25, DECISIONS 45) (i)의 짧은 휴지는 후보별 eff−100 ms 이하이며 200 ms 후보는 124 ms 이하다(후보별 상한 412/252/156/124 ms). false split 판정의 표본은 group 단위 독립 표본이다. 같은 group의 반복·휴지 변형은 독립으로 세지 않는다. split은 VAD 사건이므로 STT 결과와 무관하게 센다. 미관측 gap은 "분할 없음" 표본이 아니다(`unobserved_gaps`로 보고). merged 단위는 intact 계열에서 제외하고 별도 집계한다.
 
 ## 8. 통계
 
@@ -97,6 +98,7 @@ false split은 두 종류로 나눠 휴지 길이별로 모두 보고한다.
 - 항목을 재표집(1000회)하는 bootstrap 95% 신뢰구간.
 - 항목 기준 대응(paired) 비교.
 - 같은 배치·같은 하드웨어 안에서만 비교한다.
+- (DAY 7-2 U2a 갱신, 2026-12-25) false split 표본 설계: 독립 표본은 group 단위이며, 단측 95% Clopper-Pearson 상한이 5% 이하여야 pass다. 0건이어도 상한 ≤ 5%에는 59 group이 필요하다(n=58이면 0.0503, n=59면 0.0495). 짧은 휴지 표본과 독립 group 확대는 U4에서 하며 이번 U2a에서는 데이터를 생성하지 않는다. (PO 추가 결정, 2026-12-25) U4 휴지 후보는 60·100·150·250·350·500·600 ms이며 group 구성·반복 수·적격 표본 수는 U4 설계 단계에서 확정한다. group 단위 분할 발생률과 개별 휴지 단위 분할률을 혼동하지 않는다. `observed`는 padding이 아니라 speech 도달로 판정하며, 미관측 category i gap이 있으면 verdict는 inconclusive다. 350 ms 판정은 항목 중앙값 평균의 점추정이며 group bootstrap 평균 95% CI를 함께 보고한다. group 수가 적으면 CI 의미가 약하다(최소 group 수 미정).
 
 ## 9. 잠정 합격 기준 (사용자 정의, 잠정)
 
@@ -107,6 +109,16 @@ false split은 두 종류로 나눠 휴지 길이별로 모두 보고한다.
 - false split 5% 이하, 큐 드롭 0.
 - 잘린 단어와 오탐 트리거는 늘지 않는다.
 - 총 지연 p50/p95와 1초 미만 비율, CPU/RAM 변화는 기록한다(합격 조건 아님).
+- (DAY 7-2 U2a 갱신, 2026-12-25, DECISIONS 45) 판정 규칙(`summary["judgment"]`, measurement_revision 2):
+  - 350 ms `pass`: 게이트 무효 또는 official 0건 → None, official 평균 > 0.35 → False, non_early 0건 → None, 음수 stream 단위가 있으면 None, 그 외 non_early 평균 ≤ 0.35이면 True. 조기 release가 유리하게 작용하지 못하도록 두 평균이 모두 필요하다. 음수 지연 원값은 보존한다. 이 판정은 기존 v1/v2 지표와 별개의 새 지표다.
+  - 시간 오류 게이트: I1 위반 또는 정답 없는 단위 → stream·wall 무효, I2/I3 위반 → wall만 무효. 단위 `status`는 바꾸지 않는다.
+  - 주 성공 지표는 `ok_covered`, 보수적 비교 지표는 `ok_intact`다.
+  - false split `verdict`: invalid → no_data → fail(비율 > 5%) → pass(상한 ≤ 5%이고 `unobserved_gaps` 0) → inconclusive.
+  - B단계 WER: baseline 대비 증가 1 %p 이내이며 참조 단어는 최소 100개다. 반복으로 부풀리지 않도록 한 repeat분 단어 수(`unique_reference_words`)로 비교한다.
+  - (재리뷰 정정, 2026-12-25) 위 `pass` 규칙의 모집단과 순서는 코드 기준으로 다음이 맞다. 모집단은 `status`가 ok 또는 `measurement_error`, forced·merged 아님, `vad_wait_stream` ≥ 0인 항목 중앙값이다(`ok_covered`와 다름). 순서는 게이트 무효·official 0건 → None, 음수 stream 단위 → None, official 평균 > 0.35(+`FLOAT_EPSILON`) → False, non_early 0건 → None, non_early 평균 ≤ 0.35 → True다. 음수 지연이 있으면 None을 유지하되 원값 평균(`raw_mean_incl_negative`)을 진단으로 함께 표시한다. 보고서에는 provisional (U2b)·`scope_note`·`e1_eligible=False`를 표시하며 이 판정은 E1 합격으로 쓸 수 없다.
+  - (PO 추가 결정, 2026-12-25) E1-A 측정 커버리지는 최소 95%이며 baseline보다 낮아져서는 안 되고 미검출 증가는 금지한다. 분자·분모 정의는 U2b에서 구현 전에 확정한다. 350 ms 모집단은 STT 성공과 독립적으로 구성한다(U2b). 독립 group 30개 미만의 bootstrap CI는 탐색적 결과로 표시한다(`MIN_CI_GROUPS` 구현은 U2b, false split의 통계 합격 조건은 별도 유지). B단계 WER은 동일 평가 항목의 baseline 대비 차이에 대한 paired group bootstrap CI를 검토한다(U2b 이후).
+  - (최종 재리뷰 정정, 2026-12-25) 아래 "커버리지 하한은 없다(PO 결정 필요)"는 PO 결정(2026-12-25)으로 갱신한다. E1-A 커버리지 ≥ 95%, baseline 이상, 미검출 증가 금지이며 정의는 U2b에서 확정한다(현재 코드에는 구현되지 않음). `observed`·`segments_hit`는 speech 도달과 preroll(`start_time + pad_seconds < 구간 끝`) 조건을 쓰므로 U1/U2a 이전 대비 보수적으로 달라질 수 있다. `pass_reason`과 `official_mean_over_target`이 추가됐다. 미해결 한계는 DECISIONS 45와 DEVLOG의 "최종 재리뷰 후 수정"에 있다. (좁힌 재검토 정정, 2026-12-25) preroll 조건의 보수적 편향은 "구간이 pad보다 짧을 때"가 아니라 실제 preroll이 잘린 release(스트림 시작 직후, 긴 휴지 뒤 onset, forced 분할 뒤 조각)에서 생기며, min_silence·pad에 따라 크기가 달라 E1 baseline 대비 커버리지 비교에 차등 편향 위험이 있다(U2b에서 실제 onset 기록 검토). final release 선택이 pad 없는 `start_time`을 쓰는 문제는 PO 결정(2026-12-25, 선택지 1)으로 수정됐다(`finals`에 `start_time + pad_seconds < last_end` 추가). `run_realtime` 경로에서만 status_counts·350 ms 모집단 등이 보수적으로 달라질 수 있으므로 이 수정 이전의 개발 중 revision 2 출력과 직접 비교하지 않는다. 은폐 방지용 진단은 `final_rejected_by_pad`·`finals_rejected_by_pad`이며, E1 baseline과 후보에서 이 값이 다른지 확인한다(차등 편향). 근본 해결(VAD가 실제 speech 시작 시각을 기록)은 제품 코드 변경이라 별도 승인·계획이 필요하다(자세한 내용은 DECISIONS 45). (재리뷰 정정, 2026-12-25) 위 편향 서술의 "min_silence·pad"는 틀렸다. pad는 §5에서 `vad_pad_ms` 200 고정이라 독립변인이 아니며 차등 편향의 원인은 min_silence다(preroll이 잘리는 휴지 구간이 수준마다 다름). 위 "긴 휴지 뒤"는 "eff를 갓 넘는 휴지 뒤"이며, 완화는 휴지 뒤 마지막 구간을 300 ms 이상으로 설계하는 것이다. 후보 일부가 pad로 탈락해 final이 바뀌는 경우는 `final_changed_by_pad`·`finals_changed_by_pad`로 따로 센다(`measurement_error`가 될 수 있음). (재검토 정정, 2026-12-25) 위 서술 중 "forced 분할 뒤 조각"을 preroll 편향 대상으로 적은 문장은 forced 이어붙임 release의 pad를 0으로 두는 규칙(final 선택·`segments_hit`·`observed`에 적용, `_overlap`·split 판정에는 적용 안 함)으로 정정한다. 일반 분할에서 final이 이전 조각으로 교체되면 350 ms 판정에 유리하게 작용할 수 있으므로(합성 손추적, 빈도 [미검증]), `final_changed_by_pad`가 True인 단위가 하나라도 있으면 350 ms `pass`는 None(`pass_reason` "final_changed_by_pad", `final_changed_units` 표시)이다. 표본은 제외하지 않는다. `pass_reason` 우선순위는 gate_invalid > final_changed_by_pad > negative_stream_units > no_data > target_missed > no_non_early > target_met다. (규칙 변경, 2026-12-25) 위 "하나라도 있으면 pass None"은 항상 None이 아니다. `final_changed_units` > 0이어도 `negative_stream_units`가 0이고 official 또는 non_early 평균이 0.35초(+`FLOAT_EPSILON`)를 넘으면 pass False("target_missed")다(교체 단위의 대기는 실제보다 작게 잡혀 미달은 확정). 그 밖에는 None("final_changed_by_pad")이며, 우선순위는 gate_invalid > [changed 분기] > negative_stream_units > no_data > target_missed > no_non_early > target_met다. pad로 전부 탈락한 미검출은 지연 표본에서 빠져 350 ms 판정에 유리하게 작용할 수 있으므로 U2b 커버리지 규칙이 다뤄야 한다. 보고서는 `finals_rejected_by_pad`를 항상 출력한다. (마지막 재검토 정정: 되돌림, 2026-12-25) 바로 위 "(규칙 변경)"은 되돌렸다. 현재 `final_changed_units` > 0이면 항상 `pass` None("final_changed_by_pad")이며 목표 미달도 확정하지 않는다. 교체 단위는 pad 적용 여부로 official·non_early 표본 포함이 달라지기 때문이다(반례: pad 적용 시 평균 > 목표, 미적용 시 target_met; 합성 입력, DECISIONS 45 참조). 우선순위는 gate_invalid > final_changed_by_pad > negative_stream_units > no_data > target_missed > no_non_early > target_met다. U2b에서 단위별 pad 미적용 final(status·대기·early)을 저장하고 관측값·대체값 판정이 모두 False일 때만 False로 확정한다(구현 안 함). 코드의 `pass` 순서는 음수 stream 단위 검사가 official 0건 검사보다 먼저다(둘 다 None).
+  - 한계: A단계(VAD 단독) 경로는 미구현(U2b)이라 이번 판정은 realtime·STT/번역 성공 단위만 포함하며 E1-A 판정에 아직 쓸 수 없다. 커버리지 하한은 없다(PO 결정 필요). 합성 TTS 합격은 "실제 음성 검증 단계 승격"이며 제품 기본 설정을 바꾸지 않는다.
 
 ## 10. 번역 문맥 손실·게임 용어 누락 평가 계획
 
